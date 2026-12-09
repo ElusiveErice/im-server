@@ -9,7 +9,6 @@
         1. Boot 4 换成了 Jackson 3（包名变成 tools.jackson），网上示例大多还是 Jackson 2，
            我们后面要手写 JSON 处理，用 3.5 少踩坑；
         2. 3.5 是当前最稳的 LTS 线，社区资料最全。
-        JDK 21 编译 java.version=17 的项目没有任何问题。
     -->
     <parent>
         <groupId>org.springframework.boot</groupId>
@@ -25,7 +24,12 @@
     <description>IM M0 server</description>
 
     <properties>
-        <java.version>17</java.version>
+        <!--
+            编译目标。21 是当前 LTS，和本机 JAVA_HOME、IDEA 项目 SDK 保持一致，
+            避免"命令行用 21、IDEA 用 17"这种两边判断不一致的情况。
+            Spring Boot 3.5 支持 17~24，选 21 不需要额外配置。
+        -->
+        <java.version>21</java.version>
     </properties>
 
     <dependencies>

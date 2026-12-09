@@ -22,32 +22,46 @@
 jdbc:mysql://${IM_DB_HOST:127.0.0.1}:${IM_DB_PORT:3306}/${IM_DB_NAME:im_m0}?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
 ```
 
-冒号后面是默认值，不设环境变量时取它。密码没有默认值，必须通过 `IM_DB_PASSWORD` 提供。
+冒号后面是默认值，不设环境变量时取它。密码没有默认值，见下一节。
 
-（三）环境变量
+（三）密码放在哪
 
-本仓库是 public，账号密码不能写进文件，由环境变量提供：
+本仓库是 public，密码不能提交进版本库。三个来源，优先级从高到低：
+
+1. **`application-local.yml`（推荐，本地开发用）**
+   放在项目根目录，已被 `.gitignore` 排除。由 `application.yml` 里的
+   `spring.config.import: optional:file:./application-local.yml` 自动引入，
+   不需要指定 profile，也不需要设任何系统环境变量。
+
+   ```yaml
+   spring:
+     datasource:
+       password: 你的密码
+   ```
+
+   `optional:` 的作用是文件不存在也不报错，别人 clone 下来不会卡在这一步。
+   换电脑时自己建一份就行，里面只写和默认值不同的部分。
+
+2. **环境变量（CI、容器、部署环境用）**
 
 | 变量 | 必填 | 说明 |
 | --- | --- | --- |
-| IM_DB_PASSWORD | 是 | 数据库密码，唯一必填项 |
+| IM_DB_PASSWORD | 否 | 数据库密码；不设则空，连库会失败 |
 | IM_DB_USERNAME | 否 | 默认 im |
 | IM_DB_HOST | 否 | 默认 127.0.0.1 |
 | IM_DB_PORT | 否 | 默认 3306 |
 | IM_DB_NAME | 否 | 默认 im_m0 |
 | IM_AUTH_SECRET | 否 | token 签名密钥，默认值仅供本地开发 |
 
-Windows 上设成当前用户的环境变量（设一次，以后新开的终端和 IDEA 都能读到）：
-
-```powershell
-[Environment]::SetEnvironmentVariable('IM_DB_PASSWORD','你的密码','User')
-```
-
-设完必须重开终端 / 重启 IDEA，已运行的进程读不到新值。临时只对当前窗口生效则用：
+临时只对当前终端窗口生效：
 
 ```powershell
 $env:IM_DB_PASSWORD = '你的密码'
 ```
+
+3. **IDEA 运行配置**：`Run → Edit Configurations → Environment variables`，
+   填 `IM_DB_PASSWORD=你的密码`。只对 IDEA 里点运行有效，管不到终端。
+   注意别填到上面的「激活的配置文件（Active profiles）」框里，那个要的是 profile 名。
 
 （四）连接示例
 
@@ -57,13 +71,15 @@ $env:IM_DB_PASSWORD = '你的密码'
 mysql -u im -p im_m0
 ```
 
-Navicat：主机 `127.0.0.1`、端口 `3306`、用户 `im`、密码填环境变量 `IM_DB_PASSWORD` 的值，默认库填 `im_m0`。
+进去后手动输密码，密码不会留在命令历史或进程列表里。
+
+Navicat：主机 `127.0.0.1`、端口 `3306`、用户 `im`，密码填 `application-local.yml` 里那个值，默认库填 `im_m0`。
 
 ## 二、账号与权限
 
 （一）现状
 
-1. 应用账号：`im@localhost` 与 `im@127.0.0.1`，权限为 `ALL PRIVILEGES ON im_m0.*`，密码见「环境变量」一节。
+1. 应用账号：`im@localhost` 与 `im@127.0.0.1`，权限为 `ALL PRIVILEGES ON im_m0.*`，密码见「密码放在哪」一节。
 2. 管理账号：`root@localhost`，仅在建库、建用户、改表结构等维护场景使用。
 3. `im` 账号只在这个库里有权限，看不到也动不了 `onlinechat`、`demo` 等其它库。
 

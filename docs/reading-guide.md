@@ -113,7 +113,10 @@ curl POST /api/login
 2. `@Component` / `@Repository` / `@Configuration`：告诉 Spring “这个类你来创建实例、管理生命周期”。
 3. **构造器注入**：`AuthController` 的构造函数有三个参数，Spring 启动时按类型找到对应 bean 塞进来。所以代码里从头到尾没有 `new AuthController(...)`。
 4. `JdbcTemplate`：Spring 对 JDBC 的薄封装，负责开连接、关连接、把 SQLException 转成运行时异常。SQL 还是你写的。
-5. `application.yml` 的 `${IM_DB_PASSWORD}`：启动时从环境变量替换。没有默认值且变量缺失时，这个占位符会原样保留成字符串，于是连库时报密码错——这就是我们实测看到的现象。
+5. `application.yml` 的 `${IM_DB_PASSWORD:}`：启动时用环境变量替换，冒号后面是默认值（这里是空）。
+   如果两处都没有值，占位符会被替换成空字符串，连库时报密码错——这就是排查时看到 `Access denied` 的原因。
+   再往上一层，`spring.config.import: optional:file:./application-local.yml` 会把项目根目录的本地文件
+   合并进来，同一个键以本地文件为准。这三层的优先级值得记住：命令行参数 > 本地文件 > 环境变量 > 默认值。
 
 ## 四、自测：能答上来就算读懂
 

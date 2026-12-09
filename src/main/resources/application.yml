@@ -6,6 +6,13 @@ spring:
   application:
     name: im-server
 
+  config:
+    # 导入项目根目录下的本地配置文件，用来放密码这类不能进仓库的东西。
+    # optional: 表示文件不存在也不报错——别人 clone 下来没有这个文件照样能启动（只是连不上库）。
+    # 相对路径 ./ 指的是进程的工作目录：用 mvnw 或在 IDEA 里点运行，都是项目根目录。
+    # 这个文件已被 .gitignore 排除，见仓库根目录的 .gitignore「本地覆盖配置」一节。
+    import: optional:file:./application-local.yml
+
   # 数据源。账号 im 只有 im_m0 这个库的权限（见 docs/database.md）
   datasource:
     # 连接串里的参数各有用处：
@@ -14,11 +21,10 @@ spring:
     #   useSSL=false                          本地开发不走 TLS
     #   allowPublicKeyRetrieval=true          MySQL 8 的 caching_sha2_password 认证需要
     url: jdbc:mysql://${IM_DB_HOST:127.0.0.1}:${IM_DB_PORT:3306}/${IM_DB_NAME:im_m0}?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
-    # 账号密码从环境变量读，不写进仓库（本仓库是 public）
-    # 本地怎么设置：见 docs/database.md「环境变量」一节
     username: ${IM_DB_USERNAME:im}
-    # 故意不给默认值：忘了设置时启动直接失败，比带着空密码连库更容易发现问题
-    password: ${IM_DB_PASSWORD}
+    # 三种来源，优先级从高到低：application-local.yml > 环境变量 IM_DB_PASSWORD > 空
+    # 本地开发推荐写进 application-local.yml；CI/部署环境用环境变量
+    password: ${IM_DB_PASSWORD:}
     driver-class-name: com.mysql.cj.jdbc.Driver
 
     # HikariCP 是 Spring Boot 默认的连接池
