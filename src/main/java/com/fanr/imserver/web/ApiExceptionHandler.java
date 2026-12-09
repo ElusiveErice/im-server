@@ -1,0 +1,59 @@
+package com.fanr.imserver.web;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/**
+ * 全局异常处理。
+ *
+ * @RestControllerAdvice 的作用：任何 Controller 抛出来的异常都会先到这里，
+ * 由这里决定响应码和响应体，Controller 里就不用写 try/catch。
+ *
+ * 三条约定（和 api.md 对齐）：
+ *   1. 业务异常 ApiException -> 用它自己带的 status 和 error 码；
+ *   2. 其它未预料异常 -> 500 + INTERNAL，并且日志里打全栈，方便排查；
+ *   3. 响应体永远只有 error 和 message 两个字段，前端解析逻辑唯一。
+ */
+@RestControllerAdvice
+public class ApiExceptionHandler {
+
+    private static final Logger log = LoggerFactory.getLogger(ApiExceptionHandler.class);
+
+    @ExceptionHandler(ApiException.class)
+    public ResponseEntity<Map<String, Object>> handleApiException(ApiException e) {
+        return ResponseEntity.status(e.getStatus()).body(body(e.getError(), e.getMessage()));
+    }
+
+    /**
+     * 请求体不是合法 JSON（少个引号、多了个逗号、类型不对）时，Spring 抛的是
+     * HttpMessageNotReadableException。这属于客户端问题，应该回 400，
+     * 不能掉进下面的兜底分支变成 500。
+     */
+    @ExceptionHandler(org.springframework.http.converter.HttpMessageNotReadableException.class)
+    public ResponseEntity<Map<String, Object>> handleBadJson(Exception e) {
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                .body(body("BAD_REQUEST", "请求体不是合法的 JSON"));
+    }
+
+    @ExceptionHandler(Exception.class)
+    public ResponseEntity<Map<String, Object>> handleUnexpected(Exception e) {
+        // 用户看到的是一句笼统的话，具体堆栈只留在服务端日志里，避免泄露内部结构
+        log.error("未处理的异常", e);
+        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                .body(body("INTERNAL", "服务端开小差了"));
+    }
+
+    private Map<String, Object> body(String error, String message) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("error", error);
+        map.put("message", message);
+        return map;
+    }
+}

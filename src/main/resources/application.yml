@@ -1,0 +1,45 @@
+server:
+  # 服务端口。前端页面和 WebSocket 都走这个端口，改这里要同步改 docs/api.md
+  port: 3000
+
+spring:
+  application:
+    name: im-server
+
+  # 数据源。账号 im 只有 im_m0 这个库的权限（见 docs/database.md）
+  datasource:
+    # 连接串里的参数各有用处：
+    #   useUnicode + characterEncoding=utf8   中文不乱码
+    #   serverTimezone=Asia/Shanghai          时区对齐，避免时间差 8 小时
+    #   useSSL=false                          本地开发不走 TLS
+    #   allowPublicKeyRetrieval=true          MySQL 8 的 caching_sha2_password 认证需要
+    url: jdbc:mysql://${IM_DB_HOST:127.0.0.1}:${IM_DB_PORT:3306}/${IM_DB_NAME:im_m0}?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
+    # 账号密码从环境变量读，不写进仓库（本仓库是 public）
+    # 本地怎么设置：见 docs/database.md「环境变量」一节
+    username: ${IM_DB_USERNAME:im}
+    # 故意不给默认值：忘了设置时启动直接失败，比带着空密码连库更容易发现问题
+    password: ${IM_DB_PASSWORD}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+
+    # HikariCP 是 Spring Boot 默认的连接池
+    hikari:
+      # 池里最多同时开 10 条连接。M0 单机够用，开太大反而挤占 MySQL 的 max_connections
+      maximum-pool-size: 10
+      # 从池里借连接最多等 3 秒，超时报错，避免请求一直挂着
+      connection-timeout: 3000
+
+logging:
+  level:
+    root: info
+    # 自己的包开 debug，方便看 SQL 和握手细节；框架本身保持 info 免得刷屏
+    com.fanr.imserver: debug
+
+# 本项目自己的配置项，前缀 im.*，由 TokenService 读取
+im:
+  auth:
+    # token 的签名密钥。改了它，所有已签发的 token 立刻失效（相当于强制所有人重新登录）
+    # 仓库是 public，所以这里只给一个“开发用”的默认值；部署到任何能被别人访问的环境时，
+    # 必须用环境变量覆盖：set IM_AUTH_SECRET=一串足够长的随机字符
+    secret: ${IM_AUTH_SECRET:im-m0-dev-only-secret-change-in-production}
+    # token 有效期，秒。86400 = 24 小时，和 api.md 的约定一致
+    ttl-seconds: 86400
