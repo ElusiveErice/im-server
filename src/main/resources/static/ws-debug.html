@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>IM 调试页</title>
+<style>
+  body { font-family: -apple-system, "Microsoft YaHei", sans-serif; margin: 0; padding: 20px; background: #f5f6f8; color: #222; }
+  h1 { font-size: 18px; margin: 0 0 4px; }
+  .hint { color: #777; font-size: 13px; margin-bottom: 16px; }
+  .panel { background: #fff; border: 1px solid #e3e5e8; border-radius: 8px; padding: 14px; margin-bottom: 14px; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+  input[type=text], input[type=password] { padding: 6px 8px; border: 1px solid #ccc; border-radius: 4px; font-size: 13px; }
+  button { padding: 6px 14px; border: 1px solid #3d6be5; background: #3d6be5; color: #fff; border-radius: 4px; font-size: 13px; cursor: pointer; }
+  button.ghost { background: #fff; color: #3d6be5; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  #state { font-weight: 600; }
+  #token { font-family: Consolas, monospace; font-size: 12px; color: #555; word-break: break-all; }
+  #log { height: 360px; overflow-y: auto; background: #14161a; color: #d7dae0; border-radius: 6px; padding: 10px; font-family: Consolas, monospace; font-size: 12px; line-height: 1.6; }
+  .t { color: #6b7280; }
+  .out { color: #7ec8ff; }
+  .in { color: #8ee08e; }
+  .sys { color: #f0c36d; }
+  .err { color: #ff8a8a; }
+</style>
+</head>
+<body>
+
+<h1>IM 调试页</h1>
+<div class="hint">用来验证登录、WebSocket 握手和收到的每一帧。页面和服务在同一台机器上，直接开 http://127.0.0.1:3000/ws-debug.html</div>
+
+<div class="panel">
+  <div class="row">
+    <input type="text" id="username" value="alice" size="10">
+    <input type="password" id="password" value="123456" size="12">
+    <button id="btnLogin">登录</button>
+    <button id="btnConnect" class="ghost" disabled>连接 WebSocket</button>
+    <button id="btnClose" class="ghost" disabled>断开</button>
+    <span>状态：<span id="state">未登录</span></span>
+  </div>
+  <div class="row"><span>token：</span><span id="token">（没有）</span></div>
+</div>
+
+<div class="panel">
+  <div class="row">
+    <input type="text" id="payload" value='{"type":"ping","nonce":"1"}' size="50">
+    <button id="btnSend" class="ghost" disabled>发送</button>
+    <button id="btnClear" class="ghost">清空日志</button>
+  </div>
+  <div id="log"></div>
+</div>
+
+<script>
+// ---------------------------------------------------------------------------
+// 这个页面不依赖任何库，就是一个最小的 WebSocket 客户端。
+// 第 8 步的正式客户端会复杂得多，但"登录拿 token → 带 token 连 /ws"这两步和这里一模一样。
+// ---------------------------------------------------------------------------
+
+let token = null;
+let ws = null;
+
+const $ = id => document.getElementById(id);
+
+function log(kind, text) {
+  const now = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+  const cls = { out: 'out', in: 'in', sys: 'sys', err: 'err' }[kind] || '';
+  const line = document.createElement('div');
+  line.innerHTML = `<span class="t">${now}</span> <span class="${cls}">${text}</span>`;
+  $('log').appendChild(line);
+  $('log').scrollTop = $('log').scrollHeight;
+  if (kind === 'err') console.error(text); else console.log(text);
+}
+
+function setState(text) { $('state').textContent = text; }
+
+async function login() {
+  const body = {
+    username: $('username').value.trim(),
+    password: $('password').value,
+  };
+  log('sys', `POST /api/login  username=${body.username}`);
+  try {
+    const res = await fetch('/api/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      log('err', `登录失败 ${res.status} ${JSON.stringify(data)}`);
+      return;
+    }
+    token = data.token;
+    $('token').textContent = token;
+    // token 是 userId.expireAt.signature，第二段就是过期时间，明文可读
+    const expireAt = Number(token.split('.')[1]);
+    log('sys', `登录成功 user.id=${data.user.id} 用户名=${data.user.username}`);
+    log('sys', `token 过期时间 ${new Date(expireAt).toLocaleString('zh-CN', { hour12: false })}`);
+    setState('已登录');
+    $('btnConnect').disabled = false;
+  } catch (e) {
+    log('err', '登录请求异常：' + e.message);
+  }
+}
+
+function connect() {
+  if (!token) { log('err', '先登录'); return; }
+
+  // 注意 token 在查询参数里，不在请求头——浏览器不允许给 WebSocket 设置自定义头
+  const url = `ws://${location.host}/ws?token=${encodeURIComponent(token)}`;
+  log('sys', `连接 ${url}`);
+  ws = new WebSocket(url);
+
+  ws.onopen = () => {
+    setState('已连接');
+    $('btnConnect').disabled = true;
+    $('btnClose').disabled = false;
+    $('btnSend').disabled = false;
+    log('sys', '连接已建立（服务端应该紧接着推一条 welcome）');
+  };
+
+  ws.onmessage = (event) => {
+    log('in', '← ' + event.data);
+    try {
+      const msg = JSON.parse(event.data);
+      if (msg.type === 'welcome') {
+        log('sys', `welcome：我是 ${msg.user.username}(${msg.user.id})，在线用户 ${JSON.stringify(msg.online)}`);
+      }
+    } catch (e) {
+      // 不是 JSON 就原样显示，已经打过了
+    }
+  };
+
+  ws.onerror = () => log('err', '连接出错（多半是 token 无效，握手被 401 拒绝）');
+
+  ws.onclose = (event) => {
+    setState('已断开');
+    $('btnConnect').disabled = false;
+    $('btnClose').disabled = true;
+    $('btnSend').disabled = true;
+    log('sys', `连接关闭 code=${event.code} reason=${event.reason || '无'}`);
+  };
+}
+
+function close() {
+  if (ws) { ws.close(1000, '手动断开'); }
+}
+
+function send() {
+  if (!ws || ws.readyState !== WebSocket.OPEN) { log('err', '连接没开'); return; }
+  const text = $('payload').value;
+  log('out', '→ ' + text);
+  ws.send(text);
+}
+
+$('btnLogin').onclick = login;
+$('btnConnect').onclick = connect;
+$('btnClose').onclick = close;
+$('btnSend').onclick = send;
+$('btnClear').onclick = () => { $('log').innerHTML = ''; };
+
+log('sys', '页面已加载。先点「登录」，再点「连接 WebSocket」。');
+</script>
+</body>
+</html>
