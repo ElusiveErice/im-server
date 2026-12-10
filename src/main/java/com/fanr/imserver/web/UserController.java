@@ -15,7 +15,7 @@ import java.util.Map;
 /**
  * 可聊天对象列表：GET /api/users
  *
- * 契约见 docs/api.md 二（二）：不返回自己，带 online 标记。
+ * 契约见 docs/api.md 二（三）：不返回自己，带 online 标记。
  *
  * online 现在固定 false —— 因为在线状态来自服务端内存里的 WebSocket 连接表，
  * 那是第 6 步（实时投递）才有的东西。这里先把结构定下来，
