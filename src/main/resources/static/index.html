@@ -1,0 +1,838 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>IM M0</title>
+<link rel="icon" href="/favicon.ico">
+<style>
+  /* 样式只做一件事：让两个窗口并排能看出谁在说话。不追求好看。 */
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; height: 100vh; display: flex; align-items: center; justify-content: center;
+    font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+    background: #eef1f5; color: #1f2329;
+  }
+  button { font: inherit; cursor: pointer; border: none; border-radius: 6px; }
+  input, textarea { font: inherit; }
+
+  /* ---------- 登录 ---------- */
+  #login {
+    width: 320px; background: #fff; padding: 28px; border-radius: 12px;
+    box-shadow: 0 8px 30px rgba(0,0,0,.08);
+  }
+  #login h1 { font-size: 18px; margin: 0 0 4px; }
+  #login p { font-size: 12px; color: #8a9099; margin: 0 0 20px; line-height: 1.6; }
+  #login input {
+    width: 100%; padding: 10px 12px; margin-bottom: 12px;
+    border: 1px solid #dcdfe6; border-radius: 6px; outline: none;
+  }
+  #login input:focus { border-color: #3b82f6; }
+  #login button {
+    width: 100%; padding: 10px; background: #3b82f6; color: #fff; font-weight: 500;
+  }
+  #login button:disabled { background: #a9c4f0; cursor: default; }
+  #loginMsg { font-size: 12px; color: #e5484d; min-height: 16px; margin-top: 10px; }
+
+  /* ---------- 主界面 ---------- */
+  #app { display: none; width: 900px; height: 600px; background: #fff; border-radius: 12px;
+         overflow: hidden; box-shadow: 0 8px 30px rgba(0,0,0,.08); }
+  #app.show { display: flex; }
+
+  aside { width: 240px; border-right: 1px solid #eceef1; display: flex; flex-direction: column; }
+  #me { padding: 14px 16px; border-bottom: 1px solid #eceef1; }
+  #meName { font-weight: 600; font-size: 14px; }
+  #meStatus { font-size: 11px; color: #8a9099; margin-top: 3px; display: flex; align-items: center; gap: 5px; }
+  #userList { flex: 1; overflow-y: auto; }
+  .user { padding: 12px 16px; display: flex; align-items: center; gap: 10px; cursor: pointer; }
+  .user:hover { background: #f6f8fa; }
+  .user.active { background: #eef4ff; }
+  .avatar {
+    width: 32px; height: 32px; border-radius: 50%; background: #c9d6ea; color: #33475f;
+    display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 600;
+    flex: none; position: relative;
+  }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: #c8ccd2; flex: none; }
+  .dot.on { background: #22c55e; }
+  .uname { flex: 1; font-size: 14px; }
+  .badge {
+    background: #e5484d; color: #fff; font-size: 11px; border-radius: 9px;
+    padding: 1px 6px; min-width: 18px; text-align: center;
+  }
+  .badge:empty { display: none; }
+
+  main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  header {
+    padding: 14px 18px; border-bottom: 1px solid #eceef1;
+    display: flex; align-items: baseline; gap: 8px;
+  }
+  #peerName { font-weight: 600; font-size: 15px; }
+  #peerStatus { font-size: 11px; color: #8a9099; }
+  #msgList { flex: 1; overflow-y: auto; padding: 16px 18px; background: #fafbfc; }
+
+  .row { display: flex; margin-bottom: 12px; }
+  .row.mine { justify-content: flex-end; }
+  .bubble {
+    max-width: 68%; padding: 8px 12px; border-radius: 10px; font-size: 14px;
+    line-height: 1.5; white-space: pre-wrap; word-break: break-word;
+    background: #fff; border: 1px solid #eceef1;
+  }
+  .row.mine .bubble { background: #3b82f6; color: #fff; border-color: #3b82f6; }
+  .meta { font-size: 10px; color: #9aa0a6; margin-top: 4px; text-align: right; }
+  .row.mine .meta { color: #6f9bdc; }
+  .failed .meta { color: #e5484d; cursor: pointer; }
+
+  #composer { border-top: 1px solid #eceef1; padding: 10px 12px; display: flex; gap: 8px; align-items: flex-end; }
+  #input {
+    flex: 1; resize: none; height: 60px; padding: 8px 10px; border: 1px solid #dcdfe6;
+    border-radius: 8px; outline: none; line-height: 1.5;
+  }
+  #input:focus { border-color: #3b82f6; }
+  #sendBtn { padding: 0 18px; height: 60px; background: #3b82f6; color: #fff; font-weight: 500; }
+  #sendBtn:disabled { background: #c3d4ef; cursor: default; }
+
+  #empty { flex: 1; display: flex; align-items: center; justify-content: center;
+           color: #9aa0a6; font-size: 13px; background: #fafbfc; }
+  #toast {
+    position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%);
+    background: #1f2329; color: #fff; font-size: 13px; padding: 8px 16px; border-radius: 6px;
+    opacity: 0; transition: opacity .2s; pointer-events: none;
+  }
+  #toast.show { opacity: .92; }
+</style>
+</head>
+<body>
+
+<!-- ---------- 登录 ---------- -->
+<div id="login">
+  <h1>IM M0</h1>
+  <p>演示账号：alice / bob / charlie，密码都是 123456。开两个窗口登录不同账号就能聊。</p>
+  <input id="username" placeholder="用户名" autocomplete="username">
+  <input id="password" type="password" placeholder="密码" autocomplete="current-password">
+  <button id="loginBtn">登录</button>
+  <div id="loginMsg"></div>
+</div>
+
+<!-- ---------- 主界面 ---------- -->
+<div id="app">
+  <aside>
+    <div id="me">
+      <div id="meName">—</div>
+      <div id="meStatus"><span class="dot" id="meDot"></span><span id="meStatusText">未连接</span></div>
+    </div>
+    <div id="userList"></div>
+  </aside>
+
+  <main>
+    <header>
+      <span id="peerName">选一个联系人</span>
+      <span id="peerStatus"></span>
+    </header>
+    <div id="empty">左边点一个人开始聊天</div>
+    <div id="msgList" style="display:none"></div>
+    <div id="composer" style="display:none">
+      <textarea id="input" placeholder="Enter 发送，Shift+Enter 换行"></textarea>
+      <button id="sendBtn">发送</button>
+    </div>
+  </main>
+</div>
+
+<div id="toast"></div>
+
+<script>
+/*
+ * 客户端要处理的事，按重要性排：
+ *
+ * 1. 认证：token 存 localStorage，过期前 5 分钟调 /api/refresh 续期（第 2 步定的方案）
+ * 2. 连接：连上 -> 收 welcome -> 补拉历史 -> 才开始处理实时帧。顺序反了会出重复气泡
+ * 3. 发送：本地先画 -> 发 send -> 8 秒没有 ack 就用同一个 client_msg_id 重发（服务端幂等）
+ * 4. 接收：message 帧按 seq 去重、按 seq 排序，不依赖到达顺序
+ * 5. 心跳：20 秒 ping 一次，连续 3 次没 pong 就主动重连
+ * 6. 重连：指数退避（1s, 2s, 4s... 最多 10s），重连成功后补拉、重发未确认的消息
+ */
+
+// ============ 常量 ============
+const ACK_TIMEOUT_MS = 8000;      // 和 api.md 一致：8 秒没 ack 判失败
+const ACK_MAX_RETRY = 3;          // 重发次数上限
+const PING_INTERVAL_MS = 20000;   // 客户端 20 秒 ping（服务端 60 秒踢人）
+const PING_MAX_MISS = 3;          // 连续 3 次没 pong 视为链路已死
+const REFRESH_AHEAD_S = 300;      // token 到期前 5 分钟续期
+const PAGE_SIZE = 200;            // 补拉时每页条数（服务端上限）
+
+// ============ 全局状态 ============
+const S = {
+  token: null,
+  me: null,                       // { id, username }
+  users: [],                      // [{ id, username, online }]
+  current: null,                  // 当前会话 id，形如 "1:2"
+  peerId: null,
+  msgs: new Map(),                // convId -> Message[]（始终按 seq 升序、seq 唯一）
+  lastSeq: new Map(),             // convId -> 已同步到哪一条
+  pending: new Map(),             // clientMsgId -> { convId, content, tries, timer }
+  failed: new Map(),              // clientMsgId -> Message（发送失败的气泡）
+  unread: new Map(),              // userId -> 未读数
+  ws: null,
+  wsReady: false,                 // welcome 收到之前不发业务帧
+  reconnectDelay: 1000,
+  pingTimer: null,
+  missedPongs: 0,
+  refreshTimer: null,
+};
+
+// ============ 小工具 ============
+const $ = (id) => document.getElementById(id);
+
+function toast(text) {
+  const el = $('toast');
+  el.textContent = text;
+  el.classList.add('show');
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => el.classList.remove('show'), 2200);
+}
+
+/** 会话 id：小的在前。和服务端 ConversationId.of() 完全一致，这点必须对齐 */
+function convIdOf(a, b) {
+  return a < b ? `${a}:${b}` : `${b}:${a}`;
+}
+
+function timeText(ms) {
+  const d = new Date(ms);
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+/** 从 token 第二段取过期时间（秒）。token 格式：userId.expireAt.签名 */
+function tokenExpireAt(token) {
+  const parts = (token || '').split('.');
+  return parts.length === 3 ? Number(parts[1]) : 0;
+}
+
+// ============ HTTP ============
+/**
+ * 统一请求：自动带 token；遇到 401 先尝试续期，续期失败再退回登录。
+ *
+ * 为什么不在每个调用点各写一遍：续期逻辑只有一处才不会出现
+ * "用户列表能自动续期、拉消息却不能"这种不一致。
+ */
+async function api(path, options = {}, retried = false) {
+  const headers = Object.assign({}, options.headers || {});
+  if (S.token) headers['Authorization'] = 'Bearer ' + S.token;
+  if (options.body) headers['Content-Type'] = 'application/json';
+
+  const resp = await fetch(path, Object.assign({}, options, { headers }));
+
+  if (resp.status === 401 && !retried) {
+    const ok = await refreshToken();
+    if (ok) return api(path, options, true);
+    logout('登录已过期，请重新登录');
+    throw new Error('unauthorized');
+  }
+  return resp;
+}
+
+async function apiJson(path, options) {
+  const resp = await api(path, options);
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    throw new Error(data.message || `请求失败（${resp.status}）`);
+  }
+  return data;
+}
+
+/**
+ * 续期：拿旧 token 换新 token。
+ *
+ * 旧 token 在它自己到期前仍然有效——服务端没有吊销机制（M0 的已知取舍），
+ * 所以续期不影响正在使用旧 token 的其他标签页。
+ */
+async function refreshToken() {
+  if (!S.token) return false;
+  try {
+    const resp = await fetch('/api/refresh', {
+      method: 'POST',
+      headers: { 'Authorization': 'Bearer ' + S.token },
+    });
+    if (!resp.ok) return false;
+    const data = await resp.json();
+    setToken(data.token);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function setToken(token) {
+  S.token = token;
+  localStorage.setItem('im.token', token);
+  scheduleRefresh();
+}
+
+/** 到期前 5 分钟自动续期。用 setTimeout 而不是定时轮询，省得空转 */
+function scheduleRefresh() {
+  clearTimeout(S.refreshTimer);
+  const expireAt = tokenExpireAt(S.token);
+  if (!expireAt) return;
+  const delay = Math.max(0, (expireAt - REFRESH_AHEAD_S) * 1000 - Date.now());
+  S.refreshTimer = setTimeout(async () => {
+    const ok = await refreshToken();
+    if (!ok) {
+      logout('登录已过期，请重新登录');
+      return;
+    }
+    // 续期只换 HTTP 用的 token；已经建立的 WebSocket 不受影响（校验在握手阶段）
+    console.log('[auth] token 已续期，新的过期时间', new Date(tokenExpireAt(S.token) * 1000).toLocaleString());
+  }, delay);
+}
+
+// ============ 登录 / 登出 ============
+$('loginBtn').onclick = async () => {
+  const username = $('username').value.trim();
+  const password = $('password').value;
+  if (!username || !password) { $('loginMsg').textContent = '用户名和密码都要填'; return; }
+
+  $('loginBtn').disabled = true;
+  $('loginMsg').textContent = '';
+  try {
+    const data = await apiJson('/api/login', {
+      method: 'POST',
+      body: JSON.stringify({ username, password }),
+    });
+    setToken(data.token);
+    S.me = data.user;
+    localStorage.setItem('im.user', JSON.stringify(data.user));
+    await enterApp();
+  } catch (e) {
+    $('loginMsg').textContent = e.message;
+  } finally {
+    $('loginBtn').disabled = false;
+  }
+};
+
+$('password').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('loginBtn').click(); });
+
+function logout(reason) {
+  clearTimeout(S.refreshTimer);
+  clearInterval(S.pingTimer);
+  if (S.ws) { try { S.ws.close(); } catch {} S.ws = null; }
+  S.token = null;
+  S.me = null;
+  S.wsReady = false;
+  localStorage.removeItem('im.token');
+  localStorage.removeItem('im.user');
+  $('app').classList.remove('show');
+  $('login').style.display = '';
+  if (reason) $('loginMsg').textContent = reason;
+}
+
+async function enterApp() {
+  $('login').style.display = 'none';
+  $('app').classList.add('show');
+  $('meName').textContent = S.me.username;
+  await loadUsers();
+  connectWs();
+}
+
+// ============ 联系人 ============
+async function loadUsers() {
+  try {
+    const data = await apiJson('/api/users');
+    S.users = data.users;
+    renderUsers();
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
+function renderUsers() {
+  const list = $('userList');
+  list.innerHTML = '';
+  for (const u of S.users) {
+    const el = document.createElement('div');
+    el.className = 'user' + (S.peerId === u.id ? ' active' : '');
+    el.onclick = () => openConversation(u);
+
+    const av = document.createElement('div');
+    av.className = 'avatar';
+    av.textContent = u.username.slice(0, 1).toUpperCase();
+
+    const name = document.createElement('div');
+    name.className = 'uname';
+    name.textContent = u.username;
+
+    const dot = document.createElement('span');
+    dot.className = 'dot' + (u.online ? ' on' : '');
+
+    const badge = document.createElement('span');
+    badge.className = 'badge';
+    badge.textContent = S.unread.get(u.id) || '';
+
+    el.append(av, name, badge, dot);
+    list.appendChild(el);
+  }
+}
+
+// ============ 会话 ============
+async function openConversation(user) {
+  S.peerId = user.id;
+  S.current = convIdOf(S.me.id, user.id);
+  S.unread.delete(user.id);
+  renderUsers();
+
+  $('peerName').textContent = user.username;
+  $('peerStatus').textContent = user.online ? '在线' : '离线';
+  $('empty').style.display = 'none';
+  $('msgList').style.display = '';
+  $('composer').style.display = 'flex';
+
+  if (!S.msgs.has(S.current)) {
+    S.msgs.set(S.current, []);
+    S.lastSeq.set(S.current, loadLastSeq(S.current));
+  }
+  renderMessages();
+
+  // 连接还没建立时先不补拉：等 welcome 到了统一补，避免和实时帧交叉
+  if (S.wsReady) await backfill(S.current);
+  $('input').focus();
+}
+
+/** last_seq 存 localStorage：刷新页面后仍然知道自己同步到哪了 */
+function loadLastSeq(convId) {
+  try {
+    const raw = localStorage.getItem('im.lastSeq.' + convId);
+    return raw ? Number(raw) : 0;
+  } catch { return 0; }
+}
+
+function saveLastSeq(convId, seq) {
+  localStorage.setItem('im.lastSeq.' + convId, String(seq));
+}
+
+/**
+ * 补拉：从本地 last_seq 开始，一直拉到 has_more 为 false。
+ *
+ * 为什么要循环：服务端一页最多 200 条。断线很久的话，一页不够。
+ * 为什么用 while 而不是 for：has_more 是服务端算出来的，客户端不该自己猜。
+ */
+async function backfill(convId) {
+  let guard = 0;
+  try {
+    while (guard++ < 100) {
+      const after = S.lastSeq.get(convId) || 0;
+      const data = await apiJson(`/api/messages?conversation_id=${convId}&after_seq=${after}&limit=${PAGE_SIZE}`);
+      mergeMessages(convId, data.messages);
+      if (!data.has_more) break;
+    }
+    if (convId === S.current) renderMessages();
+  } catch (e) {
+    toast('补拉历史失败：' + e.message);
+  }
+}
+
+/**
+ * 合并消息：按 seq 去重、按 seq 排序。
+ *
+ * 这是整个客户端的"数据正确性"核心。同一帧可能来两次（重连补拉 + 实时推送重叠），
+ * 到达顺序也可能乱（第 6 步 WsSender 的锁只保证不写坏，不保证顺序）。
+ * 所以：以 seq 为唯一标识，重复的直接丢，插入后按 seq 排。
+ */
+function mergeMessages(convId, incoming) {
+  if (!incoming || !incoming.length) return;
+  const arr = S.msgs.get(convId) || [];
+  const seen = new Set(arr.map((m) => m.seq));
+  for (const m of incoming) {
+    if (!seen.has(m.seq)) {
+      arr.push(m);
+      seen.add(m.seq);
+    }
+  }
+  arr.sort((a, b) => a.seq - b.seq);
+  S.msgs.set(convId, arr);
+
+  const max = arr.length ? arr[arr.length - 1].seq : 0;
+  if (max > (S.lastSeq.get(convId) || 0)) {
+    S.lastSeq.set(convId, max);
+    saveLastSeq(convId, max);
+  }
+}
+
+// ============ 渲染消息 ============
+function renderMessages() {
+  const list = $('msgList');
+  const arr = S.msgs.get(S.current) || [];
+  list.innerHTML = '';
+
+  for (const m of arr) {
+    const mine = m.sender_id === S.me.id;
+    const row = document.createElement('div');
+    row.className = 'row' + (mine ? ' mine' : '');
+
+    const bubble = document.createElement('div');
+    bubble.className = 'bubble';
+    bubble.textContent = m.content;
+
+    const meta = document.createElement('div');
+    meta.className = 'meta';
+    // 自己发的消息才显示状态；对方的不显示，避免噪音
+    if (mine) {
+      const p = S.pending.get(m.client_msg_id);
+      meta.textContent = p ? (p.tries > 0 ? `重发中（第 ${p.tries} 次）` : '发送中…') : timeText(m.created_at);
+    }
+
+    const wrap = document.createElement('div');
+    wrap.appendChild(bubble);
+    if (mine) wrap.appendChild(meta);
+    row.appendChild(wrap);
+    list.appendChild(row);
+  }
+
+  // 未确认的（还没有 seq）也要画出来，否则用户会觉得"点了没反应"
+  for (const [clientMsgId, p] of S.pending) {
+    if (p.convId !== S.current || p.message) continue;
+    const row = document.createElement('div');
+    row.className = 'row mine';
+    const wrap = document.createElement('div');
+    const bubble = document.createElement('div');
+    bubble.className = 'bubble';
+    bubble.textContent = p.content;
+    const meta = document.createElement('div');
+    meta.className = 'meta';
+    meta.textContent = p.tries > 0 ? `重发中（第 ${p.tries} 次）` : '发送中…';
+    wrap.append(bubble, meta);
+    row.appendChild(wrap);
+    list.appendChild(row);
+  }
+
+  // 发送失败的
+  for (const [clientMsgId, m] of S.failed) {
+    if (convIdOf(S.me.id, m.peerId) !== S.current) continue;
+    const row = document.createElement('div');
+    row.className = 'row mine failed';
+    row.title = '点击重试';
+    row.onclick = () => retryFailed(clientMsgId);
+    const wrap = document.createElement('div');
+    const bubble = document.createElement('div');
+    bubble.className = 'bubble';
+    bubble.textContent = m.content;
+    const meta = document.createElement('div');
+    meta.className = 'meta';
+    meta.textContent = '发送失败，点击重试';
+    wrap.append(bubble, meta);
+    row.appendChild(wrap);
+    list.appendChild(row);
+  }
+
+  list.scrollTop = list.scrollHeight;
+}
+
+// ============ 发送 ============
+$('sendBtn').onclick = () => sendCurrent();
+
+$('input').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault();
+    sendCurrent();
+  }
+});
+
+function sendCurrent() {
+  const input = $('input');
+  const content = input.value.trim();
+  if (!content) return;
+  if (!S.current) { toast('先选一个联系人'); return; }
+  if (content.length > 2000) { toast('一条消息最多 2000 个字'); return; }
+
+  input.value = '';
+
+  // 1. 本地先乐观显示：用户体验上不能等服务器
+  const clientMsgId = (crypto.randomUUID ? crypto.randomUUID() : 'c-' + Date.now() + '-' + Math.random().toString(16).slice(2));
+  S.pending.set(clientMsgId, { convId: S.current, content, tries: 0, timer: null });
+  renderMessages();
+
+  // 2. 真正发出去
+  deliver(clientMsgId);
+}
+
+/**
+ * 把一条 pending 消息发出去，并挂上 8 秒的确认超时。
+ *
+ * 重发时用的是**同一个 client_msg_id**，所以服务端能靠幂等索引认出
+ * "这条我存过了"，不会产生第二条消息。这就是第 5 步那个唯一索引存在的意义。
+ */
+function deliver(clientMsgId) {
+  const p = S.pending.get(clientMsgId);
+  if (!p) return;
+
+  if (!S.wsReady) {
+    // 连接断了。不要立刻判失败——消息已经在 pending 里，onWelcome 重连成功后会一起重发。
+    // 这里只提示一句，用户看到气泡还在"发送中"就知道没丢。
+    toast('连接已断开，恢复后自动发送');
+    return;
+  }
+
+  sendFrame({
+    type: 'send',
+    client_msg_id: clientMsgId,
+    conversation_id: p.convId,
+    content: p.content,
+  });
+
+  clearTimeout(p.timer);
+  p.timer = setTimeout(() => {
+    const cur = S.pending.get(clientMsgId);
+    if (!cur) return;                       // 已经收到 ack，不用管
+    if (cur.tries >= ACK_MAX_RETRY) {
+      markFailed(clientMsgId, '重发多次仍未确认');
+      return;
+    }
+    cur.tries += 1;
+    console.warn('[send] 8 秒未收到 ack，第', cur.tries, '次重发', clientMsgId);
+    renderMessages();
+    deliver(clientMsgId);                   // 同一个 id 重发，服务端幂等
+  }, ACK_TIMEOUT_MS);
+}
+
+function markFailed(clientMsgId, reason) {
+  const p = S.pending.get(clientMsgId);
+  if (!p) return;
+  clearTimeout(p.timer);
+  S.pending.delete(clientMsgId);
+  S.failed.set(clientMsgId, {
+    content: p.content,
+    peerId: Number(p.convId.split(':').find((x) => Number(x) !== S.me.id)),
+    reason,
+  });
+  renderMessages();
+}
+
+function retryFailed(clientMsgId) {
+  const f = S.failed.get(clientMsgId);
+  if (!f) return;
+  S.failed.delete(clientMsgId);
+  // 重试沿用同一个 id：如果服务端上次其实存进去了，这一次会命中幂等而不是产生新消息
+  S.pending.set(clientMsgId, { convId: convIdOf(S.me.id, f.peerId), content: f.content, tries: 0, timer: null });
+  renderMessages();
+  deliver(clientMsgId);
+}
+
+// ============ WebSocket ============
+function wsUrl() {
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${proto}//${location.host}/ws?token=${encodeURIComponent(S.token)}`;
+}
+
+function connectWs() {
+  if (S.ws) { try { S.ws.close(); } catch {} }
+  S.wsReady = false;
+  setConnState(false, '连接中…');
+
+  const ws = new WebSocket(wsUrl());
+  S.ws = ws;
+
+  ws.onopen = () => {
+    console.log('[ws] 已连接，等 welcome');
+    // 注意：这里还不算就绪。要等 welcome 到了才能发业务帧——
+    // 否则服务端可能还没把这个连接登记进 ConnectionRegistry，推送会漏掉。
+  };
+
+  ws.onmessage = (evt) => {
+    let frame;
+    try { frame = JSON.parse(evt.data); } catch { return; }
+    handleFrame(frame);
+  };
+
+  ws.onclose = (evt) => {
+    S.wsReady = false;
+    setConnState(false, `已断开（${evt.code}）`);
+    clearInterval(S.pingTimer);
+
+    // 4000 = 服务端心跳超时踢人。立刻重连，不按退避——它是服务端认为我们死了，
+    // 我们没死，说明是这段时间没发 ping 造成的，重连即可。
+    const delay = evt.code === 4000 ? 200 : S.reconnectDelay;
+    if (evt.code !== 1000) {
+      console.log('[ws] 将在', delay, 'ms 后重连，当前退避', S.reconnectDelay);
+      setTimeout(connectWs, delay);
+      S.reconnectDelay = Math.min(S.reconnectDelay * 2, 10000);
+    }
+  };
+
+  ws.onerror = () => console.warn('[ws] 出错了，等 onclose 处理');
+}
+
+function handleFrame(frame) {
+  switch (frame.type) {
+    case 'welcome':
+      onWelcome(frame);
+      break;
+
+    case 'ack':
+      onAck(frame);
+      break;
+
+    case 'message':
+      onMessage(frame.message);
+      break;
+
+    case 'presence':
+      onPresence(frame);
+      break;
+
+    case 'pong':
+      S.missedPongs = 0;
+      break;
+
+    case 'error':
+      onErrorFrame(frame);
+      break;
+
+    default:
+      console.warn('[ws] 未知帧类型', frame);
+  }
+}
+
+/**
+ * welcome 到了，才算真正就绪。
+ *
+ * 这里的顺序是第 7、8 步一起定下来的关键约定：
+ *   先补拉（把断线期间缺的拿到）-> 再处理后续实时帧
+ * 反过来的话，实时帧先进了列表，补拉回来的历史里又带着同一条，
+ * 会先出重复气泡再被去重掉，视觉上闪一下。按 seq 去重能兜住，但顺序对就不用兜。
+ */
+async function onWelcome(frame) {
+  S.wsReady = true;
+  S.reconnectDelay = 1000;
+  setConnState(true, '已连接');
+
+  const online = new Set(frame.online || []);
+  for (const u of S.users) u.online = online.has(u.id);
+  renderUsers();
+  updatePeerStatus();
+
+  startHeartbeat();
+
+  // 补拉所有"打开过"的会话：不只有当前这个，否则切回去会发现中间缺消息
+  const convs = [...S.msgs.keys()];
+  for (const convId of convs) {
+    await backfill(convId);
+  }
+
+  // 重连后把未确认的消息再发一遍（同一个 client_msg_id，服务端幂等）
+  for (const [clientMsgId, p] of [...S.pending]) {
+    if (!p.timer) continue;
+    deliver(clientMsgId);
+  }
+}
+
+function onAck(frame) {
+  const clientMsgId = frame.client_msg_id;
+  const p = S.pending.get(clientMsgId);
+  if (p) {
+    clearTimeout(p.timer);
+    S.pending.delete(clientMsgId);
+  }
+  const m = frame.message;
+  const convId = m.conversation_id;
+  if (!S.msgs.has(convId)) S.msgs.set(convId, []);
+  mergeMessages(convId, [m]);
+  if (convId === S.current) renderMessages();
+
+  if (frame.duplicate) console.log('[ack] 服务端判定为重复，库里没有多存一条', m.seq);
+}
+
+function onMessage(m) {
+  const convId = m.conversation_id;
+  if (!S.msgs.has(convId)) {
+    S.msgs.set(convId, []);
+    if (!S.lastSeq.has(convId)) S.lastSeq.set(convId, 0);
+  }
+  mergeMessages(convId, [m]);
+
+  const fromMe = m.sender_id === S.me.id;
+  if (convId === S.current) {
+    renderMessages();
+  } else if (!fromMe) {
+    // 不是当前会话：记未读数。会话 id 里另一个 id 就是对方
+    const peer = Number(convId.split(':').find((x) => Number(x) !== S.me.id));
+    S.unread.set(peer, (S.unread.get(peer) || 0) + 1);
+    renderUsers();
+  }
+}
+
+function onPresence(frame) {
+  const u = S.users.find((x) => x.id === frame.user_id);
+  if (u) { u.online = frame.online; renderUsers(); updatePeerStatus(); }
+}
+
+function onErrorFrame(frame) {
+  console.warn('[ws] 服务端返回错误', frame);
+  if (frame.client_msg_id) {
+    // 这是对某条消息的否定，必须让用户看到，不能只进控制台
+    markFailed(frame.client_msg_id, frame.message);
+    toast(`发送失败：${frame.message}`);
+  } else {
+    toast(frame.message || '服务端返回了一个错误');
+  }
+}
+
+function updatePeerStatus() {
+  if (!S.peerId) return;
+  const u = S.users.find((x) => x.id === S.peerId);
+  if (u) $('peerStatus').textContent = u.online ? '在线' : '离线';
+}
+
+function setConnState(ok, text) {
+  $('meDot').className = 'dot' + (ok ? ' on' : '');
+  $('meStatusText').textContent = text;
+}
+
+function sendFrame(obj) {
+  if (!S.ws || S.ws.readyState !== WebSocket.OPEN) return false;
+  S.ws.send(JSON.stringify(obj));
+  return true;
+}
+
+/**
+ * 心跳：20 秒一次 ping，连续 3 次没 pong 就判定链路已死，主动关闭。
+ *
+ * 为什么需要它：TCP 连接在中间设备（NAT、代理）上可能"看起来还在"，
+ * 实际早就断了，双方都不会收到 FIN。只有主动发东西发现没有回应，才知道要重连。
+ */
+function startHeartbeat() {
+  clearInterval(S.pingTimer);
+  S.missedPongs = 0;
+  S.pingTimer = setInterval(() => {
+    if (!S.wsReady) return;
+    if (S.missedPongs >= PING_MAX_MISS) {
+      console.warn('[ws] 连续', S.missedPongs, '次没有 pong，主动重连');
+      S.ws.close();
+      return;
+    }
+    S.missedPongs += 1;
+    sendFrame({ type: 'ping', nonce: String(Date.now()) });
+  }, PING_INTERVAL_MS);
+}
+
+// ============ 启动时恢复登录态 ============
+(function boot() {
+  const saved = localStorage.getItem('im.token');
+  const savedUser = localStorage.getItem('im.user');
+  if (!saved || !savedUser) return;
+
+  const expireAt = tokenExpireAt(saved);
+  if (expireAt * 1000 <= Date.now()) {
+    // 已经过期，但仍尝试续期一次——服务端只认自签 token 的有效期，
+    // 过期了续期也会失败，所以这里直接清掉更干脆
+    localStorage.removeItem('im.token');
+    localStorage.removeItem('im.user');
+    return;
+  }
+
+  S.token = saved;
+  S.me = JSON.parse(savedUser);
+  S.lastSeq = new Map();
+  scheduleRefresh();
+  enterApp().catch(() => logout('自动登录失败，请重新登录'));
+})();
+</script>
+</body>
+</html>
