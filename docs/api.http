@@ -1,0 +1,148 @@
+# IM M0 接口调试文件（IDEA HTTP Client）
+#
+# 怎么用：
+#   1. 右上角环境下拉框选 dev（对应项目根目录的 http-client.env.json，里面只有 host）
+#   2. 依次点「登录 alice」「登录 bob」左侧行号旁的绿色三角，把 token 存进全局变量
+#   3. 其余请求直接点，token 通过 aliceToken / bobToken 变量自动带上
+#
+# 全局变量只在本次 IDEA 会话内有效，重启后重新跑一遍登录即可
+# （这些变量存在 .idea/httpRequests 下，已被 .gitignore 排除，不会进仓库）。
+#
+# 演示账号由 DemoDataInitializer 首次启动时创建：alice / bob / charlie，密码都是 123456。
+# 当前代码只实现了 /api/ping、/api/login、/api/users 三个接口，
+# /api/messages 尚未实现，相关请求示例见同目录的 api-todo.md，接口写完再搬回本文件。
+#
+
+### 0. 健康检查（免登录）
+GET {{host}}/api/ping
+
+### 1. 登录 alice，token 存进 aliceToken
+POST {{host}}/api/login
+Content-Type: application/json
+
+{
+  "username": "alice",
+  "password": "123456"
+}
+
+> {%
+    client.global.set("aliceToken", response.body.token);
+    client.test("alice 登录成功", function () {
+        client.assert(response.status === 200, "期望 200，实际 " + response.status);
+        client.assert(response.body.user.username === "alice", "返回的用户名不对");
+        client.assert(!!response.body.token, "响应里没有 token");
+    });
+%}
+
+### 2. 登录 bob，token 存进 bobToken
+POST {{host}}/api/login
+Content-Type: application/json
+
+{
+  "username": "bob",
+  "password": "123456"
+}
+
+> {%
+    client.global.set("bobToken", response.body.token);
+    client.test("bob 登录成功", function () {
+        client.assert(response.status === 200, "期望 200，实际 " + response.status);
+    });
+%}
+
+### 3. 登录 charlie（可选，测 2:3 会话时才需要）
+POST {{host}}/api/login
+Content-Type: application/json
+
+{
+  "username": "charlie",
+  "password": "123456"
+}
+
+> {%
+    client.global.set("charlieToken", response.body.token);
+%}
+
+### 4. 反例：密码错误必须返回 401，且提示语与「账号不存在」完全一致
+POST {{host}}/api/login
+Content-Type: application/json
+
+{
+  "username": "alice",
+  "password": "wrong-password"
+}
+
+> {%
+    client.test("错误密码返回 401", function () {
+        client.assert(response.status === 401, "期望 401，实际 " + response.status);
+        client.assert(response.body.error === "UNAUTHORIZED", "error 应当是 UNAUTHORIZED");
+    });
+%}
+
+### 5. 反例：不存在的账号，响应应与上面一字不差（防用户名探测）
+POST {{host}}/api/login
+Content-Type: application/json
+
+{
+  "username": "nobody-here",
+  "password": "whatever"
+}
+
+> {%
+    client.test("账号不存在也是 401", function () {
+        client.assert(response.status === 401, "期望 401，实际 " + response.status);
+        client.assert(response.body.message === "用户名或密码错误", "提示语被改动了");
+    });
+%}
+
+### 6. 反例：少传字段应当 400
+POST {{host}}/api/login
+Content-Type: application/json
+
+{
+  "username": "alice"
+}
+
+> {%
+    client.test("缺密码返回 400", function () {
+        client.assert(response.status === 400, "期望 400，实际 " + response.status);
+    });
+%}
+
+### 7. alice 视角的用户列表（不含自己）
+GET {{host}}/api/users
+Authorization: Bearer {{aliceToken}}
+
+> {%
+    client.test("用户列表可读", function () {
+        client.assert(response.status === 200, "期望 200，实际 " + response.status);
+        client.assert(Array.isArray(response.body.users), "users 应当是数组");
+        const names = response.body.users.map(u => u.username);
+        client.assert(names.indexOf("alice") === -1, "列表里不该出现自己");
+    });
+%}
+
+### 8. bob 视角的用户列表（对比两次结果里的 online 字段）
+GET {{host}}/api/users
+Authorization: Bearer {{bobToken}}
+
+### 9. 反例：不带 token 访问，拦截器应当直接回 401
+GET {{host}}/api/users
+
+> {%
+    client.test("缺 token 返回 401", function () {
+        client.assert(response.status === 401, "期望 401，实际 " + response.status);
+        client.assert(response.body.error === "UNAUTHORIZED", "error 应当是 UNAUTHORIZED");
+    });
+%}
+
+### 10. 反例：token 被篡改，同样 401
+GET {{host}}/api/users
+Authorization: Bearer 1.1712345678901.this-is-a-forged-signature
+
+> {%
+    client.test("伪造 token 返回 401", function () {
+        client.assert(response.status === 401, "期望 401，实际 " + response.status);
+    });
+%}
+
