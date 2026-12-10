@@ -43,12 +43,36 @@ logging:
 # 本项目自己的配置项，前缀 im.*，由 TokenService 读取
 im:
   auth:
-    # token 的签名密钥。改了它，所有已签发的 token 立刻失效（相当于强制所有人重新登录）
-    # 仓库是 public，所以这里只给一个“开发用”的默认值；部署到任何能被别人访问的环境时，
-    # 必须用环境变量覆盖：set IM_AUTH_SECRET=一串足够长的随机字符
-    secret: ${IM_AUTH_SECRET:im-m0-dev-only-secret-change-in-production}
+    # token 的签名密钥。
+    #
+    # 这里刻意留空，不留任何默认值。原因是仓库是 public：
+    # 只要代码里存在一个默认密钥，它就等于把"伪造 token 的方法"一起发出去了——
+    # 谁都能拿这个字符串算出合法签名，冒充任意用户登录。
+    # 所以规矩定成：没配置就不许启动（TokenService 构造时会检查并抛异常）。
+    #
+    # 本地开发写在 application-local.yml 里（不进仓库）：
+    #     im:
+    #       auth:
+    #         secret: 你自己的一长串随机字符
+    # 部署环境用环境变量：IM_AUTH_SECRET=...
+    #
+    # 生成一串：openssl rand -base64 48，或者 PowerShell 里跑
+    #     [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(48))
+    #
+    # 改了这个值，所有已签发的 token 立刻失效（相当于强制所有人重新登录）。
+    secret: ${IM_AUTH_SECRET:}
     # token 有效期，秒。86400 = 24 小时，和 api.md 的约定一致
     ttl-seconds: 86400
+
+  # 演示账号开关
+  demo:
+    # true：启动时确保 alice / bob / charlie 存在（密码 123456）
+    # false：不再创建。注意它只影响"创建"，已经存在的账号不会被删——
+    #        要真正清掉，得执行 docs/deploy.md 里那段 SQL
+    #
+    # 本地默认 true，方便开两个窗口就能聊；
+    # 一旦这个服务能被别人访问（局域网给别人用、内网穿透、上云），必须设成 false。
+    enabled: ${IM_DEMO_ENABLED:true}
 
   ws:
     # 多久没收到任何帧就判定连接已死并主动断开，秒。api.md 约定 60 秒

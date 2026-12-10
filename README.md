@@ -40,12 +40,18 @@ FLUSH PRIVILEGES;
 ```
 
 3. 建表：执行 `docs/schema.sql`（可重复执行）
-4. 在项目根目录新建 `application-local.yml`（这个文件不进仓库）：
+4. 在项目根目录新建 `application-local.yml`（这个文件不进仓库），填两样东西：
 
 ```yaml
 spring:
   datasource:
     password: im123456
+
+im:
+  auth:
+    # 必填。留空服务会拒绝启动，因为默认密钥一旦公开就等于把伪造 token 的方法一起发出去了
+    # 生成一串：[Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(48))
+    secret: '换成你自己生成的一长串随机字符'
 ```
 
 （二）启动

@@ -38,8 +38,39 @@ public class TokenService {
     private final long ttlSeconds;
 
     public TokenService(
-            @Value("${im.auth.secret}") String secret,
+            @Value("${im.auth.secret:}") String secret,
             @Value("${im.auth.ttl-seconds:86400}") long ttlSeconds) {
+
+        // 没配密钥就直接拒绝启动，不要"给个默认值凑合用"。
+        //
+        // 这是有意选择的失败方式。如果配置错了却照常启动，服务看起来一切正常，
+        // 而实际上所有用户都在用一个公开可查的密钥签名——这种错误没有报错、
+        // 没有日志，只有被别人冒用身份时才会暴露。宁可起不来。
+        if (secret == null || secret.isBlank()) {
+            throw new IllegalStateException("""
+                    im.auth.secret 没有配置，服务拒绝启动。
+                    这是有意的：token 的签名密钥一旦是"人尽皆知的默认值"，
+                    任何人都能离线伪造出合法 token 冒充任意用户。
+
+                    本地开发：在 application-local.yml 里加
+                        im:
+                          auth:
+                            secret: <一长串随机字符>
+                    部署环境：设置环境变量 IM_AUTH_SECRET
+
+                    生成密钥：
+                        openssl rand -base64 48
+                    """);
+        }
+
+        // HMAC-SHA256 的密钥短了容易被暴力猜。48 字节的随机串 base64 之后是 64 个字符，
+        // 这里卡 32 个字符作为下限，够用又不至于让人为随便凑。
+        if (secret.length() < 32) {
+            throw new IllegalStateException(
+                    "im.auth.secret 太短（" + secret.length() + " 个字符），至少 32 个。"
+                            + "用 openssl rand -base64 48 生成一串再填。");
+        }
+
         this.secret = secret.getBytes(StandardCharsets.UTF_8);
         this.ttlSeconds = ttlSeconds;
     }

@@ -70,6 +70,28 @@ if (-not $SkipChecks) {
     }
     Write-Ok 'application-local.yml 存在'
 
+    # 签名密钥是必填项，缺了服务会在启动一半时抛异常，报错藏在几十行堆栈的最后。
+    # 在这里先拦一道，给句话就能看懂的提示。
+    $hasSecret = $env:IM_AUTH_SECRET -or
+                 (Select-String -Path 'application-local.yml' -Pattern '^\s*secret:' -Quiet -ErrorAction SilentlyContinue)
+    if (-not $hasSecret) {
+        Write-Host @'
+    application-local.yml 里缺 im.auth.secret（token 的签名密钥），服务会拒绝启动。
+
+    在 application-local.yml 里加：
+
+        im:
+          auth:
+            secret: <一长串随机字符>
+
+    生成一串（PowerShell）：
+        [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(48))
+
+'@
+        Fail '缺 im.auth.secret'
+    }
+    Write-Ok 'im.auth.secret 已配置'
+
     # ---------- 3. MySQL 是否在监听 ----------
     Write-Step '检查 MySQL'
 

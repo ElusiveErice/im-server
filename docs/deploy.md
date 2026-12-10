@@ -241,33 +241,61 @@ node scripts/smoke-test.mjs https://im.example.com
 
 ## 八、上线前必须处理的三件事
 
-这三条不是"优化建议"，是不改就会出事。
+这三条不是"优化建议"，是不改就会出事。前两条代码里已经做好了机制，你只要按要求配置；第三条还是待办。
 
-（一）换掉 `IM_AUTH_SECRET`
+（一）配置 `IM_AUTH_SECRET`
 
-仓库是 public，默认值 `im-m0-dev-only-secret-change-in-production` 谁都看得到。token 的签名算法也是公开的（`auth/TokenService.java` 里就是 HMAC-SHA256）。密钥一公开，任何人都能离线签出一个 `1.9999999999.xxxx` 形式的合法 token，直接以 alice 的身份登录，服务端完全分辨不出来。
+`application.yml` 里这一项**没有默认值**，留空的话服务直接拒绝启动：
 
-用完 `openssl rand -base64 48` 生成的密钥之后，**已有的 token 全部失效**——这正是"改密钥 = 强制所有人重新登录"的机制。
+```
+Caused by: java.lang.IllegalStateException: im.auth.secret 没有配置，服务拒绝启动。
+```
+
+这是有意选的失败方式。如果留一个人人都能看到的默认密钥，服务照常启动、日志一切正常，实际上任何人都能离线签出一个 `1.9999999999.xxxx` 形式的合法 token 冒充任意用户——这种错误没有任何征兆，只有被别人冒用时才暴露。宁可起不来。
+
+生成并配置：
+
+```bash
+openssl rand -base64 48
+```
+
+本地开发写进 `application-local.yml`（不进仓库），部署写进环境变量 `IM_AUTH_SECRET`。长度下限 32 个字符，短了同样拒绝启动。
+
+改了密钥，**已有的 token 全部失效**，浏览器里那些页面会掉回登录框——这正是"改密钥 = 强制所有人重新登录"的机制。
 
 （二）关掉演示账号
 
-`DemoDataInitializer` 每次启动都会确保 alice / bob / charlie 存在，密码统一 `123456`。部署到公网不处理，等于给全世界留了三个账号。
+`DemoDataInitializer` 启动时会确保 alice / bob / charlie 存在，密码统一 `123456`。开关是 `im.demo.enabled`，本地默认 `true`，部署时设环境变量：
 
-这个开关目前**代码里还没有**，需要实现。做法是加一个配置项：
-
-```yaml
-im:
-  demo:
-    enabled: ${IM_DEMO_ENABLED:false}   # 本地默认 true，生产默认 false
+```bash
+IM_DEMO_ENABLED=false
 ```
 
-`DemoDataInitializer` 上加 `@ConditionalOnProperty(name = "im.demo.enabled", havingValue = "true")`，生产环境变量里不设它就自动不创建。
+关掉之后启动日志里会有一行 `演示账号已关闭（im.demo.enabled=false）`，方便确认生效了。
+
+**注意它只影响"创建"，不会删掉已经存在的账号。** alice 已经在库里了，关开关不会让她消失，她还是能用 123456 登录。真要清掉，执行：
+
+```sql
+-- 先确认这些账号没有真实聊天记录，有的话先备份
+SELECT id, username FROM user WHERE username IN ('alice','bob','charlie');
+
+DELETE FROM message
+ WHERE sender_id IN (SELECT id FROM user WHERE username IN ('alice','bob','charlie'));
+
+DELETE FROM conversation
+ WHERE user_a IN (SELECT id FROM user WHERE username IN ('alice','bob','charlie'))
+    OR user_b IN (SELECT id FROM user WHERE username IN ('alice','bob','charlie'));
+
+DELETE FROM user WHERE username IN ('alice','bob','charlie');
+```
+
+清完之后会遇到 M0 的一个真缺口：**没有注册接口，也没有建号工具**。M0 的账号只能靠 `DemoDataInitializer` 或手写 SQL 产生，而手写 SQL 需要自己算 BCrypt 哈希。所以现阶段的现实做法是：先别删，改成给这几个账号换一个强密码（哈希得用程序算，不能直接写 SQL），或者等注册接口补上。
 
 （三）收窄 WebSocket 的 Origin
 
 `ws/WebSocketConfig.java` 现在是 `.setAllowedOriginPatterns("*")`。这意味着任何网站都能让访问者的浏览器往你的服务发起 WebSocket 连接。虽然还得有 token 才连得上，但结合"token 存在 localStorage"这个事实，等于把风险面放大了。
 
-改成：
+**这一条代码里还没改**，因为需要先知道你的域名。有了域名之后改成：
 
 ```java
 .setAllowedOriginPatterns("https://im.example.com")
