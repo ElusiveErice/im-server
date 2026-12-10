@@ -1,5 +1,7 @@
 package com.fanr.imserver.ws;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fanr.imserver.user.User;
 import com.fanr.imserver.user.UserRepository;
@@ -15,9 +17,25 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * WebSocket 的业务处理器：连接建立、收到消息、连接关闭三个时机。
+ * WebSocket 的业务处理器。
  *
- * 第 3 步只做「建立」和「关闭」，收消息留到第 4 步（协议信封与心跳）。
+ * 第 3 步做了连接的生命周期（建立、关闭），第 4 步补上"收到帧之后怎么处理"：
+ *
+ *   每一帧都是一个 JSON 对象，必须带 type 字段，type 决定这帧是什么
+ *     ping   -> 回 pong，原样带回 nonce
+ *     send   -> 第 5 步实现（落库 + 分配 seq）
+ *     其它   -> 回 error BAD_REQUEST
+ *   不是合法 JSON、不是对象、没带 type，都回 error BAD_REQUEST
+ *
+ * 为什么协议要自带一个 type 字段（这层包装叫"信封"）：
+ * 一个 TCP 连接上要跑好几种消息——聊天、心跳、上下线通知、错误。
+ * 没有信封的话，接收方只能靠自己猜（比如"以 { 开头就是消息"），
+ * 一旦加新类型就全乱。有了 type，加新消息只是加一个分支，老客户端遇到不认识的 type
+ * 按协议忽略或报错，两边可以分开升级。
+ *
+ * 顺带一个设计选择的后果：所有帧都是文本 JSON，不走二进制压缩。
+ * 好处是抓包和浏览器 Network 面板里直接肉眼可读，调试成本极低；
+ * 代价是体积比 protobuf 大。M0 学协议，可读性比体积重要得多。
  */
 @Component
 public class ChatWebSocketHandler extends TextWebSocketHandler {
@@ -37,14 +55,14 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
     }
 
     /**
-     * 连接建立：登记在线、回 welcome。
+     * 连接建立：登记在线、打上活动计时、回 welcome。
      *
      * 注意顺序——先注册再算 online 列表，否则自己不会出现在 online 里，
      * 客户端会以为「只有别人在线，我不在线」。
      */
     @Override
     public void afterConnectionEstablished(WebSocketSession session) throws Exception {
-        Long userId = currentUserId(session);
+        Long userId = WsAttributes.userId(session);
 
         // 正常流程下 userId 不可能为空：握手拦截器不放行就到不了这里。
         // 但如果将来有人在别处直接调用 handler，这里兜一下，避免 NPE 把连接弄成半死状态。
@@ -53,6 +71,7 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
             return;
         }
 
+        WsAttributes.init(session);
         registry.add(userId, session);
 
         // 用户名不在 token 里（token 只放 userId），所以要查一次库。
@@ -79,16 +98,74 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
     }
 
     /**
-     * 收到文本帧。
+     * 收到文本帧：先记活动，再解析信封，最后按 type 分发。
      *
-     * 第 3 步故意什么都不做，只记一行日志——因为协议信封（type 字段怎么解析、
-     * 未知 type 怎么处理、心跳怎么回）是第 4 步的内容。
-     * 现在就把这里写满，第 4 步反而要先拆掉。
+     * 顺序不能反。如果先解析、解析失败就 return，这一帧就不会被记为"活动"，
+     * 一个不停发垃圾数据的客户端反而会被心跳巡检判成死连接——逻辑上说不通。
      */
     @Override
-    protected void handleTextMessage(WebSocketSession session, TextMessage message) {
-        Long userId = currentUserId(session);
-        log.debug("收到帧 userId={} 长度={} 内容={}", userId, message.getPayloadLength(), message.getPayload());
+    protected void handleTextMessage(WebSocketSession session, TextMessage message) throws Exception {
+        WsAttributes.markActive(session);
+
+        Long userId = WsAttributes.userId(session);
+        String payload = message.getPayload();
+        log.debug("收到帧 userId={} 长度={} 内容={}", userId, payload.length(), payload);
+
+        JsonNode root;
+        try {
+            root = objectMapper.readTree(payload);
+        } catch (JsonProcessingException e) {
+            // 客户端发来的不是 JSON。这是它的问题，回 400 类错误，不要当成服务端故障。
+            sendError(session, "BAD_REQUEST", "帧不是合法的 JSON", null);
+            return;
+        }
+
+        if (root == null || !root.isObject()) {
+            sendError(session, "BAD_REQUEST", "帧必须是 JSON 对象", null);
+            return;
+        }
+
+        // path() 而不是 get()：字段不存在时返回 MissingNode，不会抛 NPE
+        String type = root.path("type").asText("");
+        if (type.isBlank()) {
+            sendError(session, "BAD_REQUEST", "帧缺少 type 字段", null);
+            return;
+        }
+
+        switch (type) {
+            case "ping" -> handlePing(session, root);
+            case "send" -> handleSend(session, root);
+            default -> sendError(session, "BAD_REQUEST", "未知的帧类型：" + type, null);
+        }
+    }
+
+    /**
+     * 心跳应答。
+     *
+     * nonce 原样带回，作用是让客户端把"我发的这一条"和"收到的这一条"对上。
+     * 如果客户端连续 3 次 ping 都没有对应 nonce 的 pong 回来，就可以判定链路不健康，
+     * 主动关闭重连。这条路比等 TCP 超时快得多——TCP 可能几分钟都不报错。
+     */
+    private void handlePing(WebSocketSession session, JsonNode root) throws Exception {
+        String nonce = root.path("nonce").asText("");
+
+        Map<String, Object> pong = new LinkedHashMap<>();
+        pong.put("type", "pong");
+        pong.put("nonce", nonce);
+        pong.put("server_time", System.currentTimeMillis());
+
+        sendJson(session, pong);
+    }
+
+    /**
+     * 发消息：第 5 步实现（校验会话、分配 seq、落库），第 6 步实现投递。
+     *
+     * 现在先回一条明确的错误，而不是装作成功——客户端拿到 ack 但没有真正的消息，
+     * 排查时会以为是自己的 bug。
+     */
+    private void handleSend(WebSocketSession session, JsonNode root) throws Exception {
+        String clientMsgId = root.path("client_msg_id").asText(null);
+        sendError(session, "INTERNAL", "消息发送功能尚未实现（第 5 步）", clientMsgId);
     }
 
     /**
@@ -99,7 +176,7 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
      */
     @Override
     public void afterConnectionClosed(WebSocketSession session, CloseStatus status) {
-        Long userId = currentUserId(session);
+        Long userId = WsAttributes.userId(session);
         if (userId == null) {
             return;
         }
@@ -114,20 +191,35 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
      */
     @Override
     public void handleTransportError(WebSocketSession session, Throwable exception) {
-        log.warn("传输异常 userId={} 原因={}", currentUserId(session), exception.toString());
+        log.warn("传输异常 userId={} 原因={}", WsAttributes.userId(session), exception.toString());
     }
 
-    private Long currentUserId(WebSocketSession session) {
-        return (Long) session.getAttributes().get(TokenHandshakeInterceptor.ATTR_USER_ID);
+    /**
+     * 发一条错误帧。
+     *
+     * client_msg_id 是可选的：如果这帧是回应某个 send 的，带上它，
+     * 客户端才知道该把哪个气泡标成失败；如果是协议级错误（比如 JSON 都不合法），
+     * 没有对应的消息，就省略这个字段。
+     */
+    private void sendError(WebSocketSession session, String error, String message, String clientMsgId)
+            throws Exception {
+        Map<String, Object> frame = new LinkedHashMap<>();
+        frame.put("type", "error");
+        frame.put("error", error);
+        frame.put("message", message);
+        if (clientMsgId != null) {
+            frame.put("client_msg_id", clientMsgId);
+        }
+        sendJson(session, frame);
     }
 
     /**
      * 发一条 JSON 文本帧。
      *
      * 为什么要 synchronized：WebSocketSession 不是线程安全的。
-     * 现在只有握手时一个线程发送，看不出问题；到第 6 步，两个线程同时给同一条连接推消息时，
-     * 并发写会直接抛 IllegalStateException("TEXT_PARTIAL_WRITING")。
-     * 现在就把它封成一个方法，第 6 步直接复用。
+     * 两个线程同时给同一条连接推消息时会直接抛
+     * IllegalStateException("TEXT_PARTIAL_WRITING")，第 6 步做广播时必然遇到。
+     * 现在就把它封成一个方法，那一步直接复用。
      */
     void sendJson(WebSocketSession session, Object payload) throws Exception {
         String json = objectMapper.writeValueAsString(payload);

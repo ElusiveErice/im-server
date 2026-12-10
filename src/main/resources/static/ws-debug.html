@@ -46,6 +46,10 @@
     <button id="btnSend" class="ghost" disabled>发送</button>
     <button id="btnClear" class="ghost">清空日志</button>
   </div>
+  <div class="row">
+    <label><input type="checkbox" id="autoPing" checked> 自动心跳</label>
+    <span class="hint" style="margin:0">每 <input type="text" id="pingInterval" value="20" size="3"> 秒发一次 ping（服务端 60 秒收不到任何帧会断开，关掉这个开关就能亲眼看到）</span>
+  </div>
   <div id="log"></div>
 </div>
 
@@ -57,6 +61,10 @@
 
 let token = null;
 let ws = null;
+let pingTimer = null;
+let nonceSeq = 0;
+// 记录每个 nonce 的发出时间，收到 pong 时算往返延时
+const pending = new Map();
 
 const $ = id => document.getElementById(id);
 
@@ -116,28 +124,38 @@ function connect() {
     $('btnClose').disabled = false;
     $('btnSend').disabled = false;
     log('sys', '连接已建立（服务端应该紧接着推一条 welcome）');
+    startPing();
   };
 
   ws.onmessage = (event) => {
     log('in', '← ' + event.data);
-    try {
-      const msg = JSON.parse(event.data);
-      if (msg.type === 'welcome') {
-        log('sys', `welcome：我是 ${msg.user.username}(${msg.user.id})，在线用户 ${JSON.stringify(msg.online)}`);
+    let msg;
+    try { msg = JSON.parse(event.data); } catch (e) { return; }
+
+    if (msg.type === 'welcome') {
+      log('sys', `welcome：我是 ${msg.user.username}(${msg.user.id})，在线用户 ${JSON.stringify(msg.online)}`);
+    } else if (msg.type === 'pong') {
+      const sentAt = pending.get(msg.nonce);
+      if (sentAt) {
+        pending.delete(msg.nonce);
+        log('sys', `pong 往返 ${Date.now() - sentAt}ms`);
       }
-    } catch (e) {
-      // 不是 JSON 就原样显示，已经打过了
     }
   };
 
   ws.onerror = () => log('err', '连接出错（多半是 token 无效，握手被 401 拒绝）');
 
   ws.onclose = (event) => {
+    stopPing();
     setState('已断开');
     $('btnConnect').disabled = false;
     $('btnClose').disabled = true;
     $('btnSend').disabled = true;
-    log('sys', `连接关闭 code=${event.code} reason=${event.reason || '无'}`);
+    if (event.code === 4000) {
+      log('err', `被服务端断开：${event.reason || '心跳超时'}（60 秒没收到任何帧）`);
+    } else {
+      log('sys', `连接关闭 code=${event.code} reason=${event.reason || '无'}`);
+    }
   };
 }
 
@@ -152,11 +170,35 @@ function send() {
   ws.send(text);
 }
 
+// --- 心跳 ---------------------------------------------------------------
+// 为什么客户端要主动发：TCP 不会告诉应用"对端已经死了"。
+// 手机进电梯、进程被杀，服务端那边只是一条安静的连接。所以两边约好：
+// 客户端每 20 秒 ping 一次证明自己活着，服务端 60 秒收不到任何帧就断开。
+function startPing() {
+  stopPing();
+  if (!$('autoPing').checked) return;
+  const seconds = Math.max(1, Number($('pingInterval').value) || 20);
+  pingTimer = setInterval(() => {
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    const nonce = String(++nonceSeq);
+    pending.set(nonce, Date.now());
+    const frame = JSON.stringify({ type: 'ping', nonce });
+    log('out', '→ ' + frame);
+    ws.send(frame);
+  }, seconds * 1000);
+}
+
+function stopPing() {
+  if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
+  pending.clear();
+}
+
 $('btnLogin').onclick = login;
 $('btnConnect').onclick = connect;
 $('btnClose').onclick = close;
 $('btnSend').onclick = send;
 $('btnClear').onclick = () => { $('log').innerHTML = ''; };
+$('autoPing').onchange = () => { if (ws && ws.readyState === WebSocket.OPEN) startPing(); };
 
 log('sys', '页面已加载。先点「登录」，再点「连接 WebSocket」。');
 </script>

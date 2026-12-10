@@ -33,9 +33,6 @@ import java.util.Optional;
 @Component
 public class TokenHandshakeInterceptor implements HandshakeInterceptor {
 
-    /** 握手通过后，userId 存在这个键下，Handler 里再取出来。和 HTTP 那边 ATTR_USER_ID 同一个思路 */
-    public static final String ATTR_USER_ID = "im.userId";
-
     private final TokenService tokenService;
 
     public TokenHandshakeInterceptor(TokenService tokenService) {
@@ -64,7 +61,7 @@ public class TokenHandshakeInterceptor implements HandshakeInterceptor {
 
         // 整条连接的生命周期里，这个 Map 一直跟着 session（session.getAttributes() 能读到）。
         // 第 6 步推送消息时，就是靠它知道「这条连接属于谁」。
-        attributes.put(ATTR_USER_ID, userId.get());
+        attributes.put(WsAttributes.ATTR_USER_ID, userId.get());
         return true;
     }
 

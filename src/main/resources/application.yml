@@ -49,3 +49,11 @@ im:
     secret: ${IM_AUTH_SECRET:im-m0-dev-only-secret-change-in-production}
     # token 有效期，秒。86400 = 24 小时，和 api.md 的约定一致
     ttl-seconds: 86400
+
+  ws:
+    # 多久没收到任何帧就判定连接已死并主动断开，秒。api.md 约定 60 秒
+    # 客户端每 20 秒发一次 ping，所以正常情况下这个值不会被触发；
+    # 触发说明对方进程被杀、网络断了、或者手机锁屏后系统挂起了页面
+    idle-timeout-seconds: 60
+    # 巡检间隔，毫秒。不用太密：只是清理死连接，不影响消息实时性
+    sweep-interval-ms: 15000

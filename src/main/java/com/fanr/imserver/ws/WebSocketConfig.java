@@ -1,6 +1,7 @@
 package com.fanr.imserver.ws;
 
 import org.springframework.context.annotation.Configuration;
+import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.web.socket.config.annotation.EnableWebSocket;
 import org.springframework.web.socket.config.annotation.WebSocketConfigurer;
 import org.springframework.web.socket.config.annotation.WebSocketHandlerRegistry;
@@ -20,9 +21,13 @@ import org.springframework.web.socket.config.annotation.WebSocketHandlerRegistry
  *
  * 注意 @EnableWebSocket：没有它会报 "No suitable default RequestUpgradeStrategy found" 之类的错，
  * 因为 Spring 不知道该怎么把普通 HTTP 请求升级成 WebSocket。
+ *
+ * @EnableScheduling 是给 HeartbeatMonitor 用的：它靠 @Scheduled 每 15 秒扫一次死连接。
+ * 没有这个注解，@Scheduled 方法不会被调用，而且不会报错——静默失效，最难查的那种。
  */
 @Configuration
 @EnableWebSocket
+@EnableScheduling
 public class WebSocketConfig implements WebSocketConfigurer {
 
     private final ChatWebSocketHandler chatWebSocketHandler;

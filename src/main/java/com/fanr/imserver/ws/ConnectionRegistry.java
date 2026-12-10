@@ -3,6 +3,7 @@ package com.fanr.imserver.ws;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.WebSocketSession;
 
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Map;
 import java.util.Set;
@@ -56,6 +57,20 @@ public class ConnectionRegistry {
 
     public boolean isOnline(long userId) {
         return sessions.containsKey(userId);
+    }
+
+    /**
+     * 所有活着的连接，拍平成一层。
+     *
+     * 心跳巡检要遍历的是"连接"而不是"人"：一个人开着三条连接，
+     * 可能手机那条早死了、网页那条还活着，必须逐条判断。
+     *
+     * 返回的是拷贝快照，巡检过程中有人连上或断开不会导致 ConcurrentModificationException。
+     */
+    public Collection<WebSocketSession> allSessions() {
+        return sessions.values().stream()
+                .flatMap(Set::stream)
+                .toList();
     }
 
     /** 某个用户有几条连接，排查「为什么手机上收不到」时会用到 */
