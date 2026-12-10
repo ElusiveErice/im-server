@@ -61,6 +61,35 @@ public class ApiExceptionHandler {
                 .body(body("NOT_FOUND", "路径不存在"));
     }
 
+    /**
+     * 缺少必填参数，或者参数类型不对。
+     *
+     * 这是第 7 步引出来的问题：`@RequestParam("conversation_id")` 没写 required=false，
+     * 调用方漏了这个参数时，Spring 抛 MissingServletRequestParameterException。
+     * 不单独处理就会掉进兜底分支变成 500——但这件事的责任在调用方，是 400。
+     *
+     * 这里一并处理 MethodArgumentTypeMismatchException（比如把 `limit` 声明成 int 而不是 String，
+     * 传了 abc 时的错）。虽然当前 Controller 全收 String 自己解析，但以后写新接口很容易踩，
+     * 提前把这条路修平。
+     *
+     * 注意异常信息里可能出现参数名，那是调用方自己传的，不涉及内部结构，可以直接带出去。
+     */
+    @ExceptionHandler({
+            org.springframework.web.bind.MissingServletRequestParameterException.class,
+            org.springframework.web.method.annotation.MethodArgumentTypeMismatchException.class
+    })
+    public ResponseEntity<Map<String, Object>> handleBadParameter(Exception e) {
+        String message;
+        if (e instanceof org.springframework.web.bind.MissingServletRequestParameterException missing) {
+            message = "缺少必填参数：" + missing.getParameterName();
+        } else {
+            org.springframework.web.method.annotation.MethodArgumentTypeMismatchException mismatch =
+                    (org.springframework.web.method.annotation.MethodArgumentTypeMismatchException) e;
+            message = "参数类型不对：" + mismatch.getName();
+        }
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(body("BAD_REQUEST", message));
+    }
+
     @ExceptionHandler(Exception.class)
     public ResponseEntity<Map<String, Object>> handleUnexpected(Exception e) {
         // 用户看到的是一句笼统的话，具体堆栈只留在服务端日志里，避免泄露内部结构

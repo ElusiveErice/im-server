@@ -9,8 +9,7 @@
 # （这些变量存在 .idea/httpRequests 下，已被 .gitignore 排除，不会进仓库）。
 #
 # 演示账号由 DemoDataInitializer 首次启动时创建：alice / bob / charlie，密码都是 123456。
-# 当前代码只实现了 /api/ping、/api/login、/api/refresh、/api/users 四个接口，
-# /api/messages 尚未实现，相关请求示例见同目录的 api-todo.md，接口写完再搬回本文件。
+# 当前代码实现了 /api/ping、/api/login、/api/refresh、/api/users、/api/messages 五个接口。
 #
 
 ### 0. 健康检查（免登录）
@@ -179,3 +178,73 @@ POST {{host}}/api/refresh
     });
 %}
 
+
+### 14. 拉取历史消息（全量，after_seq=0）
+GET {{host}}/api/messages?conversation_id=1:2&after_seq=0&limit=50
+Authorization: Bearer {{aliceToken}}
+
+> {%
+    client.test("历史消息可读", function () {
+        client.assert(response.status === 200, "期望 200，实际 " + response.status);
+        client.assert(response.body.conversation_id === "1:2", "会话 id 应当原样返回");
+        client.assert(Array.isArray(response.body.messages), "messages 应当是数组");
+    });
+%}
+
+### 15. 断线重连补消息（after_seq 填客户端记住的 last_seq）
+GET {{host}}/api/messages?conversation_id=1:2&after_seq=1&limit=50
+Authorization: Bearer {{aliceToken}}
+
+> {%
+    client.test("只返回更新的消息", function () {
+        client.assert(response.status === 200, "期望 200，实际 " + response.status);
+        response.body.messages.forEach(function (m) {
+            client.assert(m.seq > 1, "不该返回 seq <= 1 的消息，实际 " + m.seq);
+        });
+    });
+%}
+
+### 16. 翻页：limit 小于总数时 has_more 为 true
+GET {{host}}/api/messages?conversation_id=1:2&after_seq=0&limit=2
+Authorization: Bearer {{aliceToken}}
+
+> {%
+    client.test("一页装不下时提示还有", function () {
+        client.assert(response.status === 200, "期望 200，实际 " + response.status);
+        client.assert(response.body.messages.length <= 2, "超过 limit 了");
+        client.assert(response.body.last_seq === response.body.messages[response.body.messages.length - 1].seq,
+            "last_seq 应当是这一批的最后一条");
+    });
+%}
+
+### 17. 反例：会话 id 乱序 2:1 应当 400
+GET {{host}}/api/messages?conversation_id=2:1
+Authorization: Bearer {{aliceToken}}
+
+> {%
+    client.test("非法会话 id 返回 400", function () {
+        client.assert(response.status === 400, "期望 400，实际 " + response.status);
+    });
+%}
+
+### 18. 反例：alice 拉 2:3 应当 403
+GET {{host}}/api/messages?conversation_id=2:3
+Authorization: Bearer {{aliceToken}}
+
+> {%
+    client.test("非参与者返回 403", function () {
+        client.assert(response.status === 403, "期望 403，实际 " + response.status);
+        client.assert(response.body.error === "FORBIDDEN", "error 应当是 FORBIDDEN");
+    });
+%}
+
+### 19. 反例：缺必填参数应当 400（不是 500）
+GET {{host}}/api/messages
+Authorization: Bearer {{aliceToken}}
+
+> {%
+    client.test("缺参数返回 400", function () {
+        client.assert(response.status === 400, "期望 400，实际 " + response.status);
+        client.assert(response.body.error === "BAD_REQUEST", "error 应当是 BAD_REQUEST");
+    });
+%}

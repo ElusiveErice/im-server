@@ -135,6 +135,16 @@ curl POST /api/login
 2. **怎么发**：`synchronized (session)`。WebSocketSession 不是线程安全的，两个线程同时写会抛 `TEXT_PARTIAL_WRITING`。这个锁只保证一帧不被写坏，**不保证顺序**——顺序靠 seq 在客户端排。
 3. **发失败怎么办**：每条连接单独 try/catch，只记日志。因为消息已经落库，对方下次上线补拉。这就是"实时推送是优化，数据库才是保证"。
 
+### （十三）第 12 站：`web/MessageController.java` + `MessageService.list()`
+
+这一站和前面几站最大的不同：它是唯一一条"客户端能确保拿到所有消息"的路。
+
+1. Controller 只做三件事：从 attribute 取 userId、把三个参数原样传给 service、把结果拼成响应。业务判断一行都不放在 Controller 里。
+2. `limit` 和 `after_seq` 为什么收 `String` 而不是 `long`：为了让所有错误响应长得一样。声明成 `long` 的话，Spring 在类型转换失败时会抛自己的异常，走不到 `ApiExceptionHandler` 的约定里。
+3. `after_seq` 是整个补救机制的核心——它让服务端不需要记住"谁漏了哪几条"，客户端带着自己的进度来就行，多端也自然成立。
+4. `lastSeq` 为什么是"这一批的最后一条"而不是"会话最大 seq"，注释里写了完整的推理：返回最大值会让翻页直接丢消息。
+5. `hasMore` 为什么必须存在：只靠"返回条数够不够 limit"判断，正好等于 limit 时永远猜不准。
+
 ## 三、Spring 在这里到底做了什么
 
 不需要先学完 Spring 再看代码，只要认识这五个机制：
@@ -162,6 +172,8 @@ curl POST /api/login
 10. alice 在网页上发消息，手机上也开着，她的手机为什么会收到一条 `message` 帧？网页自己又为什么不收？
 11. 一条连接断了，为什么不能立刻广播"某人下线"？
 12. 建会话和分配 seq 为什么必须拆成两个事务？不拆会看到什么错误？
+13. `last_seq` 如果返回“会话最大 seq”，翻页时会出什么问题？
+14. 为什么缺了 `conversation_id` 参数会返回 400 而不是 500？是哪个类在管这件事？
 
 ## 五、动手实验清单
 
@@ -174,11 +186,14 @@ curl POST /api/login
 5. 用 Navicat 或命令行 `UPDATE user SET password_hash='x' WHERE username='alice'`，再登录 alice，看报什么错、HTTP 码是多少，然后改回来。
 6. 开两个浏览器窗口都登录 alice，再开第三个登录 bob。用 alice 的一个窗口发消息，观察另一个 alice 窗口和 bob 窗口分别收到什么帧（F12 → Network → WS → Messages）。
 7. 把 `ConversationRepository.ensureExists` 上的 `@Transactional` 去掉，把 `ensureExists` 挪回 `MessageRepository.append` 里，再跑一次 5 线程并发发消息——你会亲眼看到 `Deadlock found`。这是复现那个坑最直接的方式。
+8. 两个窗口登录 alice 和 bob，用 bob 发三条消息，然后关掉 alice 的窗口、再发两条，最后 alice 重新连上，用 `last_seq` 调一次 `/api/messages`——看补拉能不能把中间那两条拿回来。这一条走通，第 7 步就算真的成了。
 
 ## 六、读完再往下走
 
 第 3 步（WebSocket 握手）会复用这一层的三个东西：`TokenService.verify()` 验票、`UserRepository` 查人、`ApiException` 的错误码约定。所以现在这层读透了，后面会明显顺。
 
-第 6 步（实时投递）已经做完，`ws` 和 `message` 两个包就是它留下的东西，分别在第 9～11 站。下一步是第 7 步 `GET /api/messages`——`MessageRepository` 里的 `findAfter` 和 `currentSeq` 已经备好了，届时主要写 Controller 和客户端的补拉逻辑。
+第 6 步（实时投递）已经做完，`ws` 和 `message` 两个包就是它留下的东西，分别在第 9～11 站。第 7 步（断线补拉）在第 12 站，它和第 6 步是一对：实时推送负责“快”，补拉负责“全”。
+
+下一步是第 8 步，网页客户端。到那一步你会第一次看到这些东西怎么被真正用起来：连上 → 补拉 → 收实时帧 → 按 seq 排序去重。
 
 如果某一站卡住，直接说出文件名和行号，我们逐行过。

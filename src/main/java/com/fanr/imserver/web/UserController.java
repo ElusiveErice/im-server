@@ -3,6 +3,7 @@ package com.fanr.imserver.web;
 import com.fanr.imserver.auth.TokenAuthInterceptor;
 import com.fanr.imserver.user.User;
 import com.fanr.imserver.user.UserRepository;
+import com.fanr.imserver.ws.ConnectionRegistry;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -17,19 +18,19 @@ import java.util.Map;
  *
  * 契约见 docs/api.md 二（三）：不返回自己，带 online 标记。
  *
- * online 现在固定 false —— 因为在线状态来自服务端内存里的 WebSocket 连接表，
- * 那是第 6 步（实时投递）才有的东西。这里先把结构定下来，
- * 第 6 步只改一行：把 false 换成 hub.isOnline(userId)。
- * 接口契约不变，前端不用跟着改。
+ * online 来自服务端内存里的连接表（ConnectionRegistry），是"此刻有没有活着的 WebSocket"，
+ * 不是"最近活跃过"。所以服务端重启后所有人都会显示离线，直到他们重连——这是内存态的正常表现。
  */
 @RestController
 @RequestMapping("/api")
 public class UserController {
 
     private final UserRepository userRepository;
+    private final ConnectionRegistry connectionRegistry;
 
-    public UserController(UserRepository userRepository) {
+    public UserController(UserRepository userRepository, ConnectionRegistry connectionRegistry) {
         this.userRepository = userRepository;
+        this.connectionRegistry = connectionRegistry;
     }
 
     @GetMapping("/users")
@@ -43,7 +44,7 @@ public class UserController {
             Map<String, Object> item = new LinkedHashMap<String, Object>();
             item.put("id", u.getId());
             item.put("username", u.getUsername());
-            item.put("online", false); // TODO 第 6 步接上连接表
+            item.put("online", connectionRegistry.isOnline(u.getId()));
             return item;
         }).toList();
 
