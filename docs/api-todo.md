@@ -63,34 +63,3 @@ Authorization: Bearer <aliceToken>
     });
 %}
 ```
-
-## 五、token 续期
-
-契约见 `docs/api.md` 一（二）5 与 二（二）。旧 token 还没过期时换一个新的，有效期重新计 24 小时。
-
-```http
-### 用 alice 当前 token 换一个新的
-POST {{host}}/api/refresh
-Authorization: Bearer {{aliceToken}}
-
-> {%
-    client.test("续期成功", function () {
-        client.assert(response.status === 200, "期望 200，实际 " + response.status);
-        client.assert(!!response.body.token, "响应里没有新 token");
-    });
-    // 把新 token 覆盖旧值，后续请求自动用新的
-    client.global.set("aliceToken", response.body.token);
-%}
-```
-
-```http
-### 反例：过期或伪造的 token 换不了
-POST {{host}}/api/refresh
-Authorization: Bearer 1.1712345678901.this-is-a-forged-signature
-
-> {%
-    client.test("伪造 token 续期返回 401", function () {
-        client.assert(response.status === 401, "期望 401，实际 " + response.status);
-    });
-%}
-```

@@ -88,6 +88,7 @@ curl POST /api/login
 2. 账号不存在时为什么还要跑一次 `matches(密码, dummyHash)`——注释里写了“时序侧信道”。
 3. 两种情况返回同一句话，防用户名探测。
 4. `UserView` 为什么不直接返回 `User`。
+5. `refresh()` 为什么只有两行：续期就是“用同一个 userId 再签一次”，鉴权已经由拦截器做完，这里不重复判断。
 
 ### （七）第 7 站：`web/UserController.java`
 

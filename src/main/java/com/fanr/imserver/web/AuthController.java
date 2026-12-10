@@ -1,10 +1,12 @@
 package com.fanr.imserver.web;
 
 import com.fanr.imserver.auth.PasswordHasher;
+import com.fanr.imserver.auth.TokenAuthInterceptor;
 import com.fanr.imserver.auth.TokenService;
 import com.fanr.imserver.user.User;
 import com.fanr.imserver.user.UserRepository;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -86,6 +88,29 @@ public class AuthController {
 
     private static boolean isBlank(String s) {
         return s == null || s.trim().isEmpty();
+    }
+
+    /**
+     * 续期：POST /api/refresh。契约见 docs/api.md 二（二）。
+     *
+     * 这个方法短得几乎不像一个接口，但它把三件事说清楚了：
+     *
+     * 1. 鉴权不在方法里做。能被调用到，说明拦截器已经验过 token 并把 userId 放进了 attribute，
+     *    所以这里只管取用，不用再判 null——和 UserController.list 是同一个约定。
+     * 2. 续期就是“再签一次”。没有 token 表、没有状态、没有过期时间的手工延长，
+     *    只是用同一个 userId 调一次 issue()，于是拿到新的 expireAt 和新的签名。
+     * 3. 旧 token 不会因此失效。服务端不记“哪些 token 被换掉了”，
+     *    所以旧 token 会一直有效到它自己的 expireAt 为止。这是无状态的代价，
+     *    真上线要靠黑名单或双 token 才治得了。
+     */
+    @PostMapping("/refresh")
+    public RefreshResponse refresh(HttpServletRequest request) {
+        long userId = (long) request.getAttribute(TokenAuthInterceptor.ATTR_USER_ID);
+        return new RefreshResponse(tokenService.issue(userId));
+    }
+
+    /** 续期响应：只有新 token，用户名没变所以不必再回一遍 */
+    public record RefreshResponse(String token) {
     }
 
     /** 请求体：{ "username": "alice", "password": "123456" } */

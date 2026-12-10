@@ -9,7 +9,7 @@
 # （这些变量存在 .idea/httpRequests 下，已被 .gitignore 排除，不会进仓库）。
 #
 # 演示账号由 DemoDataInitializer 首次启动时创建：alice / bob / charlie，密码都是 123456。
-# 当前代码只实现了 /api/ping、/api/login、/api/users 三个接口，
+# 当前代码只实现了 /api/ping、/api/login、/api/refresh、/api/users 四个接口，
 # /api/messages 尚未实现，相关请求示例见同目录的 api-todo.md，接口写完再搬回本文件。
 #
 
@@ -142,6 +142,39 @@ Authorization: Bearer 1.1712345678901.this-is-a-forged-signature
 
 > {%
     client.test("伪造 token 返回 401", function () {
+        client.assert(response.status === 401, "期望 401，实际 " + response.status);
+    });
+%}
+
+### 11. 续期：用当前 token 换一个新的，并覆盖旧值
+POST {{host}}/api/refresh
+Authorization: Bearer {{aliceToken}}
+
+> {%
+    client.test("续期成功", function () {
+        client.assert(response.status === 200, "期望 200，实际 " + response.status);
+        client.assert(!!response.body.token, "响应里没有新 token");
+        // 新 token 覆盖旧值，后续请求自动用新的
+        client.global.set("aliceToken", response.body.token);
+    });
+%}
+
+### 12. 反例：伪造的 token 换不到新 token
+POST {{host}}/api/refresh
+Authorization: Bearer 1.1712345678901.this-is-a-forged-signature
+
+> {%
+    client.test("伪造 token 续期返回 401", function () {
+        client.assert(response.status === 401, "期望 401，实际 " + response.status);
+        client.assert(response.body.error === "UNAUTHORIZED", "error 应当是 UNAUTHORIZED");
+    });
+%}
+
+### 13. 反例：不带 token 续期同样 401
+POST {{host}}/api/refresh
+
+> {%
+    client.test("缺 token 续期返回 401", function () {
         client.assert(response.status === 401, "期望 401，实际 " + response.status);
     });
 %}
