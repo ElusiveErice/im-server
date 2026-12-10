@@ -72,8 +72,17 @@
 
   .row { display: flex; margin-bottom: 12px; }
   .row.mine { justify-content: flex-end; }
+  /*
+   * 气泡外面必须有一层有宽度约束的容器。
+   *
+   * 最初直接把 .bubble 塞进 flex 行里，结果气泡的宽度被压成"最窄内容宽度"，
+   * 中文没有空格，最窄宽度就是一个字，于是"你好呀"被竖着排成三行。
+   * 让这层容器承担 max-width，气泡再用 100% 填满它，才会按正常折行。
+   */
+  .row > div { max-width: 68%; display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
+  .row.mine > div { align-items: flex-end; }
   .bubble {
-    max-width: 68%; padding: 8px 12px; border-radius: 10px; font-size: 14px;
+    max-width: 100%; padding: 8px 12px; border-radius: 10px; font-size: 14px;
     line-height: 1.5; white-space: pre-wrap; word-break: break-word;
     background: #fff; border: 1px solid #eceef1;
   }
@@ -389,6 +398,18 @@ async function openConversation(user) {
     S.msgs.set(S.current, []);
     S.lastSeq.set(S.current, loadLastSeq(S.current));
   }
+
+  // 这里踩过一个坑：刷新页面后 S.msgs 是空的（消息只在内存里），
+  // 但 localStorage 里的游标还记着"上次同步到 seq 5"。
+  // 于是补拉用 after_seq=5，服务端诚实地说"没有比 5 更新的"，界面就一片空白。
+  //
+  // 游标的含义是"我手上已经有到 seq N 的消息"，所以手上没消息时它必须归零。
+  // 想保留跨刷新的体验，正确做法是连消息一起持久化，或者用 IndexedDB；
+  // M0 选择每次都从 0 拉（最多 200 条），逻辑简单且不会错。
+  if ((S.msgs.get(S.current) || []).length === 0) {
+    S.lastSeq.set(S.current, 0);
+  }
+
   renderMessages();
 
   // 连接还没建立时先不补拉：等 welcome 到了统一补，避免和实时帧交叉
