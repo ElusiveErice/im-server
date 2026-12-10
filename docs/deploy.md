@@ -446,9 +446,22 @@ node scripts\smoke-test.mjs http://192.168.1.7:3000
 .\pack-desktop.ps1
 ```
 
-脚本做四件事：`mvnw package` 出 jar、`jpackage` 生成自带 JRE 的 app-image、把 `application-local.yml` 复制到 exe 同目录、在桌面建快捷方式。
+脚本做四件事：`mvnw package` 出 jar、用 Windows 自带的 C# 编译器编译一个几十 KB 的启动器、把 `application-local.yml` 复制过去、在桌面建快捷方式。
 
-产物在 `dist\IM Server\`，约 176MB——其中大头是打包进去的 Java 运行时，换成没装 Java 的电脑也能直接跑。
+产物在 `dist\IM Server\`，共约 26MB：
+
+| 文件 | 作用 |
+| --- | --- |
+| `IM Server.exe` | 启动器，47KB。找 Java、拉起 jar，然后自己退出 |
+| `im-server.jar` | 应用本体 |
+| `application-local.yml` | 数据库密码和签名密钥 |
+| `java-home.txt` | 告诉启动器用哪个 JDK |
+
+**不打包 Java 运行时**是有意的：那会让体积从 26MB 涨到 176MB。代价是这台机器上得装着 JDK 21（`java-home.txt` 里写着路径，换机器要改这一行）。
+
+启动器找 Java 的顺序：`java-home.txt` → 环境变量 `JAVA_HOME` → `PATH` → 几个常见安装目录（版本号大的优先）。全找不到就弹窗告诉你三种解决办法，不会静默失败。
+
+用 `javaw.exe` 而不是 `java.exe`：前者不带控制台窗口，双击后不会闪一个黑框。
 
 （二）双击之后
 

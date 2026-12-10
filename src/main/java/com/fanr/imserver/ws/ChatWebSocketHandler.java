@@ -254,8 +254,19 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
         if (lastConnection) {
             // 这里要查一次库拿用户名——token 里只有 id，没有名字。
             // 查不到（用户被删了）就不广播，反正对方看到这个 id 也没法渲染。
-            userRepository.findById(userId).ifPresent(user ->
-                    wsSender.broadcastPresence(userId, user.getUsername(), false, null));
+            //
+            // 为什么要套 try：程序退出时（关托盘 → context.close()）Spring 会先销毁
+            // 连接池、再停 Tomcat，而 Tomcat 停止时会把所有 WebSocket 连接关掉，
+            // 于是走到这里时数据库已经不可用了。此刻"广播离线"没有任何意义——
+            // 整个服务都要没了——所以降级成 debug，不让它抛一堆堆栈。
+            // 运行期间真出问题（连接池耗光之类）同样会被这条兜底吞掉，
+            // 但代价只是别人晚了刷新才看到你离线，下次拉用户列表会自愈。
+            try {
+                userRepository.findById(userId).ifPresent(user ->
+                        wsSender.broadcastPresence(userId, user.getUsername(), false, null));
+            } catch (Exception e) {
+                log.debug("广播离线失败（大概率正在退出）userId={}", userId, e);
+            }
         }
 
         log.info("连接关闭 userId={} 状态={} 剩余连接数={} 在线人数={}",

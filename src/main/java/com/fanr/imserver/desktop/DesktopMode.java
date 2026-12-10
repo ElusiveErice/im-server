@@ -238,11 +238,13 @@ public final class DesktopMode {
     }
 
     private static void shutdown(SystemTray tray, ConfigurableApplicationContext context) {
+        log.info("[desktop] 从托盘菜单退出，正在关闭服务");
         // 先关 Spring：让 HikariCP 归还连接、WebSocket 发关闭帧，再退进程
         try {
             context.close();
-        } catch (Exception ignored) {
+        } catch (Exception e) {
             // 关不掉也要让用户能退出去
+            log.warn("[desktop] 关闭 Spring 时出错，直接退出", e);
         }
         for (TrayIcon t : tray.getTrayIcons()) {
             tray.remove(t);
