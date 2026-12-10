@@ -8,6 +8,8 @@ import javax.imageio.ImageIO;
 import javax.swing.JOptionPane;
 import javax.swing.UIManager;
 import java.awt.Desktop;
+import java.awt.Font;
+import java.awt.GraphicsEnvironment;
 import java.awt.Image;
 import java.awt.MenuItem;
 import java.awt.PopupMenu;
@@ -15,6 +17,7 @@ import java.awt.SystemTray;
 import java.awt.Toolkit;
 import java.awt.TrayIcon;
 import java.awt.datatransfer.StringSelection;
+import java.awt.event.ActionListener;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.Inet4Address;
@@ -26,8 +29,11 @@ import java.net.URL;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Enumeration;
+import java.util.HashSet;
+import java.util.Set;
 
 /**
  * 「双击就能用」的桌面模式。
@@ -199,30 +205,27 @@ public final class DesktopMode {
 
             PopupMenu menu = new PopupMenu();
 
-            MenuItem title = new MenuItem("IM 聊天服务 · 运行中");
+            // 为什么要显式设字体：AWT 的菜单是原生 Win32 菜单，不设字体时它用
+            // GetStockObject(DEFAULT_GUI_FONT) 拿到的 MS Sans Serif——那是 Win95 时代的
+            // 点阵字体，根本没有中文字形，于是所有中文都渲染成小方块（豆腐块）。
+            // 换成 TrueType 中文字体，Windows 才会走字体链接正常显示。
+            Font menuFont = uiFont();
+            menu.setFont(menuFont);
+
+            MenuItem title = addItem(menu, menuFont, "IM 聊天服务 · 运行中", null);
             title.setEnabled(false);   // 当标题用，点了没反应
-            menu.add(title);
             menu.addSeparator();
 
-            MenuItem open = new MenuItem("打开聊天页面");
-            open.addActionListener(e -> openBrowser());
-            menu.add(open);
+            addItem(menu, menuFont, "打开聊天页面", e -> openBrowser());
 
             String lan = lanAddress();
             if (lan != null) {
-                MenuItem copy = new MenuItem("复制手机地址（" + lan + "）");
-                copy.addActionListener(e -> copyToClipboard(lan));
-                menu.add(copy);
+                addItem(menu, menuFont, "复制手机地址（" + lan + "）", e -> copyToClipboard(lan));
             }
             menu.addSeparator();
 
-            MenuItem logItem = new MenuItem("查看日志");
-            logItem.addActionListener(e -> openFile(logFile()));
-            menu.add(logItem);
-
-            MenuItem quit = new MenuItem("退出");
-            quit.addActionListener(e -> shutdown(tray, context));
-            menu.add(quit);
+            addItem(menu, menuFont, "查看日志", e -> openFile(logFile()));
+            addItem(menu, menuFont, "退出", e -> shutdown(tray, context));
 
             TrayIcon trayIcon = new TrayIcon(icon, "IM 聊天服务 · 运行中", menu);
             trayIcon.setImageAutoSize(true);          // 让图标适配系统的托盘尺寸
@@ -259,6 +262,39 @@ public final class DesktopMode {
             }
             return ImageIO.read(in);
         }
+    }
+
+    /**
+     * 挑一个能显示中文的字体。
+     *
+     * 按"好不好看"排序：微软雅黑 UI > 微软雅黑 > 宋体 > 黑体，
+     * 一个都没有就退回 Dialog（逻辑字体，能不能显示中文看系统，但比方块强）。
+     */
+    private static Font uiFont() {
+        String[] candidates = {"Microsoft YaHei UI", "Microsoft YaHei", "SimSun", "SimHei"};
+        Set<String> installed = new HashSet<>(Arrays.asList(
+                GraphicsEnvironment.getLocalGraphicsEnvironment().getAvailableFontFamilyNames()));
+        for (String name : candidates) {
+            if (installed.contains(name)) {
+                return new Font(name, Font.PLAIN, 12);
+            }
+        }
+        return new Font(Font.DIALOG, Font.PLAIN, 12);
+    }
+
+    /**
+     * 加一条菜单项。
+     *
+     * 统一走这个方法是为了不漏掉 setFont——漏一条，那一条就是方块。
+     */
+    private static MenuItem addItem(PopupMenu menu, Font font, String text, ActionListener action) {
+        MenuItem item = new MenuItem(text);
+        item.setFont(font);
+        if (action != null) {
+            item.addActionListener(action);
+        }
+        menu.add(item);
+        return item;
     }
 
     // ============ 小工具 ============
