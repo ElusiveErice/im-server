@@ -6,6 +6,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -40,6 +41,24 @@ public class ApiExceptionHandler {
     public ResponseEntity<Map<String, Object>> handleBadJson(Exception e) {
         return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                 .body(body("BAD_REQUEST", "请求体不是合法的 JSON"));
+    }
+
+    /**
+     * 请求的路径不存在。
+     *
+     * Spring Boot 3.2 之后，"静态资源找不到"不再静默返回 404，而是抛 NoResourceFoundException。
+     * 如果不单独处理，它会掉进下面的兜底分支变成 500——客户端会以为服务端故障去重试，
+     * 实际是它自己写错了地址。这就是之前 favicon.ico 和 Chrome DevTools 探测
+     * （/.well-known/appspecific/com.chrome.devtools.json）打出整页堆栈的原因。
+     *
+     * 用 debug 级别记一行就够：这类请求大多来自浏览器自动探测或写错地址，
+     * 不是需要告警的问题，但排查 404 时又能看到到底请求了什么。
+     */
+    @ExceptionHandler(NoResourceFoundException.class)
+    public ResponseEntity<Map<String, Object>> handleNotFound(NoResourceFoundException e) {
+        log.debug("路径不存在：{}", e.getResourcePath());
+        return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                .body(body("NOT_FOUND", "路径不存在"));
     }
 
     @ExceptionHandler(Exception.class)
