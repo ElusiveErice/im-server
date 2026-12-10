@@ -39,6 +39,13 @@ logging:
     root: info
     # 自己的包开 debug，方便看 SQL 和握手细节；框架本身保持 info 免得刷屏
     com.fanr.imserver: debug
+  # 日志滚动。只在"写文件"时有意义——也就是打包成 exe 双击运行的桌面模式，
+  # 那时候没有控制台，日志全在 %LOCALAPPDATA%\IMServer\logs\im.log。
+  # 用 mvnw / IDEA 启动是打到控制台，这两项不起作用。
+  logback:
+    rollingpolicy:
+      max-file-size: 5MB
+      max-history: 3
 
 # 本项目自己的配置项，前缀 im.*，由 TokenService 读取
 im:

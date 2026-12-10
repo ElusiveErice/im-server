@@ -67,6 +67,14 @@ im:
 
 也可以在 IDEA 里直接运行 `ImServerApplication`，但那样关掉 IDEA 服务就停了。
 
+想要"双击就能用、不用敲命令"的版本（自带你自己的 JRE、托盘常驻、桌面快捷方式）：
+
+```powershell
+.\pack-desktop.ps1
+```
+
+打完会生成 `dist\IM Server\IM Server.exe` 并在桌面建快捷方式，细节见 `docs/deploy.md` 第十三节。
+
 （三）打开客户端
 
 浏览器访问 `http://127.0.0.1:3000/`，用 `alice` / `bob` / `charlie`（密码都是 `123456`）登录。
@@ -92,6 +100,7 @@ src/main/java/com/fanr/imserver/
 ├── ws/                          WebSocket：握手、连接表、心跳、帧分发、推送
 ├── web/                         HTTP 接口与统一异常处理
 ├── config/                      拦截器注册
+├── desktop/                     桌面模式：托盘图标、单实例检测、日志位置
 └── bootstrap/                   演示账号初始化
 
 src/main/resources/

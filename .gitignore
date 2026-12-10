@@ -11,6 +11,11 @@ logs/
 run.log
 run.err.log
 
+### 桌面打包产物 ###
+# dist/ 是 pack-desktop.ps1 的输出（自带 JRE 的 exe，60MB+），不进仓库
+# packaging/app.ico 只有 40KB 要提交；下面这张原图是生成 ico 的素材，不用进
+packaging/app-icon.png
+
 ### 本地覆盖配置 ###
 # 以后要放真实密码/TLS 证书这类，就写在 application-local.yml 里，不进仓库
 application-local.yml
