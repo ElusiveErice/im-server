@@ -25,7 +25,7 @@ import java.util.Map;
  *
  *   每一帧都是一个 JSON 对象，必须带 type 字段，type 决定这帧是什么
  *     ping   -> 回 pong，原样带回 nonce
- *     send   -> 第 5 步实现（落库 + 分配 seq）
+ *     send   -> 落库 + 分配 seq + 回 ack + 推给对方
  *     其它   -> 回 error BAD_REQUEST
  *   不是合法 JSON、不是对象、没带 type，都回 error BAD_REQUEST
  *
@@ -47,15 +47,18 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
     private final ConnectionRegistry registry;
     private final UserRepository userRepository;
     private final ObjectMapper objectMapper;
+    private final WsSender wsSender;
     private final MessageService messageService;
 
     public ChatWebSocketHandler(ConnectionRegistry registry,
                                 UserRepository userRepository,
                                 ObjectMapper objectMapper,
+                                WsSender wsSender,
                                 MessageService messageService) {
         this.registry = registry;
         this.userRepository = userRepository;
         this.objectMapper = objectMapper;
+        this.wsSender = wsSender;
         this.messageService = messageService;
     }
 
@@ -95,7 +98,17 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
         welcome.put("online", registry.onlineUserIds());
         welcome.put("server_time", System.currentTimeMillis());
 
-        sendJson(session, welcome);
+        wsSender.send(session, welcome);
+
+        // 告诉其他人"有人上线了"，但只在这是他的第一条连接时发。
+        //
+        // 和下面的 afterConnectionClosed 正好对称：那边是"最后一条断了才算下线"，
+        // 这边就得是"第一条连上才算上线"。不判断的话，同一个人开第二个标签页，
+        // 别人会收到第二条"alice 上线了"——这个信息是重复的，还会把界面上的时间戳刷掉。
+        // registry.add 已经执行过，所以首条连接时计数正好是 1。
+        if (registry.connectionCount(userId) == 1) {
+            wsSender.broadcastPresence(userId, user.getUsername(), true, session.getId());
+        }
 
         log.info("连接建立 userId={} username={} 本次连接={} 该用户连接数={} 在线人数={}",
                 userId, user.getUsername(), session.getId(),
@@ -159,15 +172,24 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
         pong.put("nonce", nonce);
         pong.put("server_time", System.currentTimeMillis());
 
-        sendJson(session, pong);
+        wsSender.send(session, pong);
     }
 
     /**
-     * 发消息：校验 -> 分配 seq -> 落库 -> 回 ack。
+     * 发消息：校验 -> 分配 seq -> 落库 -> 回 ack -> 推给对方。
      *
-     * 这里只做"存下来"，不做"发给对方"——投递是第 6 步。
-     * 所以现在两个浏览器窗口聊不起来：A 发的消息服务端存下了，也回了 ack，
-     * 但 B 那边什么都收不到。这是刻意分步，不是 bug。
+     * 顺序是先 ack 再推送，两个原因：
+     *
+     * 1. 发送方能不能发出去，只取决于落库成功，不该被"接收方的网络好不好"拖住。
+     *    先 ack，发送方的气泡立刻变成"已发送"。
+     * 2. 推送可能写几条甚至几十条 socket，慢的那条会拖住整个线程。放在 ack 后面，
+     *    至少发送方不用等。
+     *
+     * 推送失败不影响 ack，因为消息已经在库里了，对方下次上线会补拉。
+     * 这就是"存下来"和"送到"这两件事必须分开：前者是保证，后者是尽力而为。
+     *
+     * 幂等重发（duplicate=true）不推送。否则对方会收到两条一模一样的消息，
+     * 还得靠 seq 去重——能不让它发生就别让它发生。
      *
      * 业务异常（参数错、越权、超长）用 error 帧回，HTTP 状态码在这里没有意义——
      * WebSocket 连接已经建立了，唯一的信道就是这个 JSON 帧。
@@ -188,13 +210,15 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
             ack.put("message", result.message());
             ack.put("duplicate", result.duplicate());
 
-            sendJson(session, ack);
+            wsSender.send(session, ack);
 
             if (result.duplicate()) {
                 log.info("重复消息命中幂等 userId={} conversation={} clientMsgId={} seq={}",
                         userId, conversationId, clientMsgId, result.message().seq());
             } else {
-                log.info("消息落库 userId={} conversation={} seq={} 长度={}",
+                // 推给会话双方的所有连接，但排除"就是这条"——她刚收到 ack，不需要再收一遍
+                wsSender.pushMessage(result.message(), session.getId());
+                log.info("消息落库并投递 userId={} conversation={} seq={} 长度={}",
                         userId, conversationId, result.message().seq(), content.length());
             }
         } catch (ApiException e) {
@@ -209,7 +233,11 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
     }
 
     /**
-     * 连接关闭：注销。
+     * 连接关闭：注销，并且只有"一条都不剩"时才广播离线。
+     *
+     * 这是多端场景的关键：用户在网页和手机上同时登录，关掉网页不等于下线。
+     * 如果只要有一条连接断了就广播 offline，手机上那个人的头像会莫名其妙灰掉。
+     * 所以先 remove，再看 connectionCount 是否归零。
      *
      * 幂等很重要：客户端主动断开、网络超时、服务端踢人，三种情况都会走到这里；
      * ConnectionRegistry.remove 对「本来就不在」的连接是安全的（computeIfPresent 不会报错）。
@@ -221,6 +249,15 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
             return;
         }
         registry.remove(userId, session);
+
+        boolean lastConnection = registry.connectionCount(userId) == 0;
+        if (lastConnection) {
+            // 这里要查一次库拿用户名——token 里只有 id，没有名字。
+            // 查不到（用户被删了）就不广播，反正对方看到这个 id 也没法渲染。
+            userRepository.findById(userId).ifPresent(user ->
+                    wsSender.broadcastPresence(userId, user.getUsername(), false, null));
+        }
+
         log.info("连接关闭 userId={} 状态={} 剩余连接数={} 在线人数={}",
                 userId, status, registry.connectionCount(userId), registry.onlineUserIds().size());
     }
@@ -250,23 +287,6 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
         if (clientMsgId != null) {
             frame.put("client_msg_id", clientMsgId);
         }
-        sendJson(session, frame);
-    }
-
-    /**
-     * 发一条 JSON 文本帧。
-     *
-     * 为什么要 synchronized：WebSocketSession 不是线程安全的。
-     * 两个线程同时给同一条连接推消息时会直接抛
-     * IllegalStateException("TEXT_PARTIAL_WRITING")，第 6 步做广播时必然遇到。
-     * 现在就把它封成一个方法，那一步直接复用。
-     */
-    void sendJson(WebSocketSession session, Object payload) throws Exception {
-        String json = objectMapper.writeValueAsString(payload);
-        synchronized (session) {
-            if (session.isOpen()) {
-                session.sendMessage(new TextMessage(json));
-            }
-        }
+        wsSender.send(session, frame);
     }
 }

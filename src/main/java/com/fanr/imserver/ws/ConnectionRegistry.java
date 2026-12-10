@@ -78,4 +78,18 @@ public class ConnectionRegistry {
         Set<WebSocketSession> set = sessions.get(userId);
         return set == null ? 0 : set.size();
     }
+
+    /**
+     * 某个用户当前的所有连接，第 6 步推消息用。
+     *
+     * 返回的是拷贝（Set.copyOf），不是内部那个集合本体。
+     * 原因：调用方会拿着它逐个写 socket，写的过程中可能有人正好断开，
+     * 断开的线程会去改内部集合。直接返回本体的话，遍历时就可能抛
+     * ConcurrentModificationException。拷贝一份，彼此互不影响——
+     * 代价是遍历期间新连上的人收不到这一条，但它会走补拉，不会丢。
+     */
+    public Collection<WebSocketSession> sessionsOf(long userId) {
+        Set<WebSocketSession> set = sessions.get(userId);
+        return set == null ? Set.of() : Set.copyOf(set);
+    }
 }

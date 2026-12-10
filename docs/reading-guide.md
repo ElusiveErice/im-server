@@ -106,6 +106,35 @@ curl POST /api/login
 
 `ApplicationRunner` 是容器启动完后跑一次的钩子。看 `existsByUsername` 的幂等判断，以及为什么三个账号的哈希串各不相同（随机盐）。
 
+### （十）第 9 站：`ws/` 包（五个类一起看）
+
+这是"长连接"这一层，和第 2 站的 HTTP 那条路完全平行——同一个 token，两个门。
+
+1. `WebSocketConfig`：`/ws` 注册 handler，`addInterceptors(TokenHandshakeInterceptor)`。关键认知是**校验发生在握手那一刻**，升级成 WebSocket 之后拦截器就再也不管了。
+2. `TokenHandshakeInterceptor`：从 `?token=` 取票，失败就写 401 并拒绝升级。为什么 token 走 query 而不是 Header：浏览器的 `WebSocket` 构造函数不能自定义请求头。
+3. `ConnectionRegistry`：`Map<userId, Set<session>>`。三个细节值得看——Set 空了要删键、`sessionsOf` 返回拷贝、为什么要 Concurrent。
+4. `WsAttributes`：往 session 的 attributes 里塞 userId 和 lastActive。这是"连接级别的变量"，因为 Tomcat 给每个连接一个线程，线程之间不共享。
+5. `HeartbeatMonitor`：`@Scheduled` 定时扫一遍所有连接，静默超时就发关闭帧 `4000`。注意它不是"踢人"，而是主动关——靠 `afterConnectionClosed` 完成清理。
+6. `ChatWebSocketHandler`：信封分发。`handleTextMessage` 里第一步是 `markActive`，最后一步才是 `switch (type)`，顺序不能反。
+
+### （十一）第 10 站：`message/` 包（五个类，含一个真实的坑）
+
+这一站是整个项目技术含量最高的地方，因为它同时处理了**并发**和**幂等**。
+
+1. `ConversationId`：`record` + `of()` 归一化 + `parse()` 严格校验"小的在前"。为什么要归一化：`2:1` 和 `1:2` 是同一段对话，不归一就会出现两条并行会话，seq 各算各的。
+2. `MessageRepository.append`：`SELECT last_seq ... FOR UPDATE` → 插消息 → `UPDATE`。这一段是"一段对话里只有一个线程能分配 seq"的实现。
+3. `ConversationRepository`：为什么它必须单独一个事务，注释里写了完整的死锁复盘。**这是本项目的核心一课**：把"很可能失败的操作"和"必须独占的操作"放进同一个事务，就会制造环路。
+4. `MessageService`：注意校验顺序——先校验再碰数据库。为什么用 `client_msg_id` 而不是消息内容判重：内容相同的两句话是合法的（比如连发两个"好"）。
+5. `Message`：`record` + `@JsonProperty` 把 `conversationId` 转成 `conversation_id`。为什么不用全局的 `SNAKE_CASE` 命名策略——那会连请求体里的字段一起改，风险大。
+
+### （十二）第 11 站：`ws/WsSender.java`
+
+一个类回答三个问题：发给谁、怎么发、发失败怎么办。
+
+1. **发给谁**：`pushMessage` 拿会话双方，`sendToUser` 拿某个人的全部连接，再排除 `exceptSessionId`（就是发起这次发送的那条）。少这个排除，发送方会同时收到 ack 和 message 两份。
+2. **怎么发**：`synchronized (session)`。WebSocketSession 不是线程安全的，两个线程同时写会抛 `TEXT_PARTIAL_WRITING`。这个锁只保证一帧不被写坏，**不保证顺序**——顺序靠 seq 在客户端排。
+3. **发失败怎么办**：每条连接单独 try/catch，只记日志。因为消息已经落库，对方下次上线补拉。这就是"实时推送是优化，数据库才是保证"。
+
 ## 三、Spring 在这里到底做了什么
 
 不需要先学完 Spring 再看代码，只要认识这五个机制：
@@ -129,6 +158,10 @@ curl POST /api/login
 6. 为什么 `/api/login` 要排除在拦截器之外？
 7. 登录失败时为什么要执行一次假的 BCrypt 比对？
 8. `UserView` 和 `User` 有什么区别，为什么需要两个？
+9. `2:1` 为什么不被接受？归一化要是不做，会出什么问题？
+10. alice 在网页上发消息，手机上也开着，她的手机为什么会收到一条 `message` 帧？网页自己又为什么不收？
+11. 一条连接断了，为什么不能立刻广播"某人下线"？
+12. 建会话和分配 seq 为什么必须拆成两个事务？不拆会看到什么错误？
 
 ## 五、动手实验清单
 
@@ -139,9 +172,13 @@ curl POST /api/login
 3. 把 `PasswordHasher` 的 cost 从 `10` 改成 `14`，重启，再登录，用 `curl -w "%{time_total}"` 看耗时涨了多少倍。
 4. 在 `AuthController.login` 开头加一行 `log.info("收到登录请求: {}", request.username())`，跑一次看日志。之后记得删掉——日志里不要留密码。
 5. 用 Navicat 或命令行 `UPDATE user SET password_hash='x' WHERE username='alice'`，再登录 alice，看报什么错、HTTP 码是多少，然后改回来。
+6. 开两个浏览器窗口都登录 alice，再开第三个登录 bob。用 alice 的一个窗口发消息，观察另一个 alice 窗口和 bob 窗口分别收到什么帧（F12 → Network → WS → Messages）。
+7. 把 `ConversationRepository.ensureExists` 上的 `@Transactional` 去掉，把 `ensureExists` 挪回 `MessageRepository.append` 里，再跑一次 5 线程并发发消息——你会亲眼看到 `Deadlock found`。这是复现那个坑最直接的方式。
 
 ## 六、读完再往下走
 
 第 3 步（WebSocket 握手）会复用这一层的三个东西：`TokenService.verify()` 验票、`UserRepository` 查人、`ApiException` 的错误码约定。所以现在这层读透了，后面会明显顺。
+
+第 6 步（实时投递）已经做完，`ws` 和 `message` 两个包就是它留下的东西，分别在第 9～11 站。下一步是第 7 步 `GET /api/messages`——`MessageRepository` 里的 `findAfter` 和 `currentSeq` 已经备好了，届时主要写 Controller 和客户端的补拉逻辑。
 
 如果某一站卡住，直接说出文件名和行号，我们逐行过。
