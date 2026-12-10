@@ -50,12 +50,16 @@ spring:
 
 （二）启动
 
+两种启动方式，按用途选：
+
 ```powershell
-.\start.ps1                 # 默认 3000 端口
-.\start.ps1 -Port 3001      # 换端口
+.\start.ps1                 # 开发用：跑 mvnw spring-boot:run，改代码重启就生效，约 30 秒
+.\start-lan.ps1             # 当服务用：跑打包好的 jar，约 2 秒，不依赖 IDEA
 ```
 
-或者在 IDEA 里直接运行 `ImServerApplication`。
+`start-lan.ps1` 需要先打包一次：`.\mvnw.cmd clean package -DskipTests`。它启动时会把局域网地址打印出来，手机连同一个 WiFi 就能访问。具体见 `docs/deploy.md`。
+
+也可以在 IDEA 里直接运行 `ImServerApplication`，但那样关掉 IDEA 服务就停了。
 
 （三）打开客户端
 
