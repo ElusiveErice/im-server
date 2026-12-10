@@ -135,13 +135,35 @@ Navicat：主机 `127.0.0.1`、端口 `3306`、用户 `im`，密码填 `applicat
 
 （三）seq 分配
 
-发一条消息的事务顺序：
+发一条消息要跨两个事务，顺序如下。
 
-1. `INSERT IGNORE INTO conversation ...`，会话首次发消息时自动建。
-2. `SELECT last_seq FROM conversation WHERE id = ? FOR UPDATE`。
-3. 以 `last_seq + 1` 插入 message，再 `UPDATE conversation SET last_seq = last_seq + 1`。
+第一个事务（`ConversationRepository.ensureExists`）：会话不存在就建一条，存在就返回。这个事务很短，执行完立刻提交。
 
-第 2 步的行锁是 seq 不重不漏的主要保证，`uk_conv_seq` 是保险丝。
+第二个事务（`MessageRepository.append`）：
+
+1. `SELECT last_seq FROM conversation WHERE id = ? FOR UPDATE`，对这一行加排他锁。
+2. 以 `last_seq + 1` 插入 message。
+3. `UPDATE conversation SET last_seq = seq`。
+
+第 1 步的行锁是 seq 不重不漏的主要保证：拿到锁的线程才能往下走，其他线程在锁上排队，所以 seq 一定是连续的，`uk_conv_seq` 只是保险丝。
+
+**为什么建会话必须单独一个事务。** 最初的写法是一条大事务：`INSERT IGNORE` 建会话 → `FOR UPDATE` → 插消息 → 更新 last_seq。5 个线程并发压测立刻死锁，25 条只落 22 条，日志报：
+
+```
+Deadlock found when trying to get lock; try restarting transaction
+... SELECT last_seq FROM conversation WHERE id = ? FOR UPDATE
+```
+
+原因是把两件不同性质的事塞进了同一个事务：
+
+- 建会话是"多半会失败"的操作。5 个线程同时给一对新用户发消息，1 个插入成功，4 个撞唯一键。撞键的那几个会在该行上留下共享锁（S），并且一直持有到事务提交才释放。
+- 分配 seq 是"必须独占"的操作，需要排他锁（X）。
+
+于是 4 个线程各自握着 S、又都想把 S 升级成 X，谁也升不上去，MySQL 判定死锁，回滚掉一部分。
+
+把建会话挪进独立事务后，S 锁在它提交的那一瞬间就释放了，第二个事务里只剩下纯粹的 X 锁排队，等待关系是单向的，构不成环。改完压测 25/25 全部落库、seq 1..25 无空洞、日志零死锁。
+
+代价是极端情况下会留下"建好但没发出消息"的空会话（`last_seq=0`）。这无害：空会话在界面上不显示，下次发消息接着用。
 
 ## 五、维护操作
 

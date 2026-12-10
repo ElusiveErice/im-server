@@ -172,7 +172,17 @@
 - 服务端遇到不认识的 `type` 回 `error` + `BAD_REQUEST`，不猜测、不兼容处理
 - 帧不是合法 JSON、是 JSON 但不是对象、或者缺 `type`，同样回 `error` + `BAD_REQUEST`
 
-`send` 的完整处理（落库、分配 seq、投递）在第 5、6 步实现，在此之前服务端会回一条 `INTERNAL` 错误说明尚未实现。
+`send` 的完整处理（落库、分配 seq）已在第 5 步实现；把消息实时推给接收方（`message` 帧）在第 6 步实现。
+
+服务端按以下顺序校验，任一条不满足就回 `error`（自带 `client_msg_id`，客户端能定位到是哪条）：
+
+1. `conversation_id` 格式合法——`数字:数字`，且小的在前。写成 `2:1` 回 `BAD_REQUEST`
+2. 发送者必须是会话的参与者。alice 发 `1:3` 回 `FORBIDDEN`
+3. `client_msg_id` 不能为空，`content` 不能为空
+4. `content` 不超过 2000 个字符，超了回 `TOO_LONG`
+5. `client_msg_id` 在这条会话里没出现过。出现过就直接返回已有那条消息，`duplicate=true`，不重复入库
+
+前两条通过后，服务端才开始碰数据库。所以一条非法消息不会在库表里留下任何痕迹。
 
 （三）服务端 → 客户端
 

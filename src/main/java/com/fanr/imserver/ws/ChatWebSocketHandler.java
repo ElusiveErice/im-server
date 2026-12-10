@@ -3,8 +3,10 @@ package com.fanr.imserver.ws;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fanr.imserver.message.MessageService;
 import com.fanr.imserver.user.User;
 import com.fanr.imserver.user.UserRepository;
+import com.fanr.imserver.web.ApiException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -45,13 +47,16 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
     private final ConnectionRegistry registry;
     private final UserRepository userRepository;
     private final ObjectMapper objectMapper;
+    private final MessageService messageService;
 
     public ChatWebSocketHandler(ConnectionRegistry registry,
                                 UserRepository userRepository,
-                                ObjectMapper objectMapper) {
+                                ObjectMapper objectMapper,
+                                MessageService messageService) {
         this.registry = registry;
         this.userRepository = userRepository;
         this.objectMapper = objectMapper;
+        this.messageService = messageService;
     }
 
     /**
@@ -158,14 +163,49 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
     }
 
     /**
-     * 发消息：第 5 步实现（校验会话、分配 seq、落库），第 6 步实现投递。
+     * 发消息：校验 -> 分配 seq -> 落库 -> 回 ack。
      *
-     * 现在先回一条明确的错误，而不是装作成功——客户端拿到 ack 但没有真正的消息，
-     * 排查时会以为是自己的 bug。
+     * 这里只做"存下来"，不做"发给对方"——投递是第 6 步。
+     * 所以现在两个浏览器窗口聊不起来：A 发的消息服务端存下了，也回了 ack，
+     * 但 B 那边什么都收不到。这是刻意分步，不是 bug。
+     *
+     * 业务异常（参数错、越权、超长）用 error 帧回，HTTP 状态码在这里没有意义——
+     * WebSocket 连接已经建立了，唯一的信道就是这个 JSON 帧。
      */
     private void handleSend(WebSocketSession session, JsonNode root) throws Exception {
+        Long userId = WsAttributes.userId(session);
         String clientMsgId = root.path("client_msg_id").asText(null);
-        sendError(session, "INTERNAL", "消息发送功能尚未实现（第 5 步）", clientMsgId);
+        String conversationId = root.path("conversation_id").asText(null);
+        String content = root.path("content").asText(null);
+
+        try {
+            MessageService.SendResult result =
+                    messageService.send(userId, conversationId, clientMsgId, content);
+
+            Map<String, Object> ack = new LinkedHashMap<>();
+            ack.put("type", "ack");
+            ack.put("client_msg_id", clientMsgId);
+            ack.put("message", result.message());
+            ack.put("duplicate", result.duplicate());
+
+            sendJson(session, ack);
+
+            if (result.duplicate()) {
+                log.info("重复消息命中幂等 userId={} conversation={} clientMsgId={} seq={}",
+                        userId, conversationId, clientMsgId, result.message().seq());
+            } else {
+                log.info("消息落库 userId={} conversation={} seq={} 长度={}",
+                        userId, conversationId, result.message().seq(), content.length());
+            }
+        } catch (ApiException e) {
+            // 业务错误带上 client_msg_id，客户端才知道是哪条消息失败了
+            sendError(session, e.getError(), e.getMessage(), clientMsgId);
+        } catch (Exception e) {
+            // 未预料的错误（数据库挂了之类）。堆栈只进日志，别回给客户端
+            log.error("发送消息失败 userId={} conversation={} clientMsgId={}",
+                    userId, conversationId, clientMsgId, e);
+            sendError(session, "INTERNAL", "服务端开小差了", clientMsgId);
+        }
     }
 
     /**

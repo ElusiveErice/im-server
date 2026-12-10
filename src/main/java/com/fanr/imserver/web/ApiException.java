@@ -43,4 +43,15 @@ public class ApiException extends RuntimeException {
     public static ApiException forbidden(String message) {
         return new ApiException(HttpStatus.FORBIDDEN, "FORBIDDEN", message);
     }
+
+    /**
+     * 消息超长 -> 400 TOO_LONG
+     *
+     * HTTP 状态码用 400 而不是 413：413 的语义是"请求体太大，网关不想收"，
+     * 适合整个 body 过大（比如上传文件）；这里是一条消息的内容超了业务上限，
+     * 属于参数不合法。真正用来区分的是 error 字段里的 TOO_LONG，客户端据此提示"缩短内容"。
+     */
+    public static ApiException tooLong(String message) {
+        return new ApiException(HttpStatus.BAD_REQUEST, "TOO_LONG", message);
+    }
 }
